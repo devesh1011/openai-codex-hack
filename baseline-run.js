@@ -187,6 +187,7 @@ export const executeBaselineRun = async (definition, {
   codex = new CodexAppServer(),
   runId = crypto.randomUUID(),
   keepWorkspace = false,
+  proofInjection,
   onEvent = () => {},
 } = {}) => {
   const validation = validateLoopDefinition(definition);
@@ -294,18 +295,23 @@ export const executeBaselineRun = async (definition, {
         }
       }
       if (current.type === "proof") {
-        const proof = await runProof(current.config.command, run.workspace);
+        const observed = await runProof(current.config.command, run.workspace);
         if (current.config.scorePattern) {
-          const match = new RegExp(current.config.scorePattern).exec(`${proof.stdout}${proof.stderr}`);
-          proof.score = match ? Number(match[1]) : null;
+          const match = new RegExp(current.config.scorePattern).exec(`${observed.stdout}${observed.stderr}`);
+          observed.score = match ? Number(match[1]) : null;
         }
-        proof.normalizedOutput = normalizeProofOutput(`${proof.stdout}${proof.stderr}`, current.config.normalizationPatterns ?? []);
-        proof.fingerprint = fingerprint(proof.normalizedOutput);
+        observed.normalizedOutput = normalizeProofOutput(`${observed.stdout}${observed.stderr}`, current.config.normalizationPatterns ?? []);
+        observed.fingerprint = fingerprint(observed.normalizedOutput);
+        emit("proof.observed", { nodeId: current.id, ...observed });
+        const proof = proofInjection?.proofNodeId === current.id && proofInjection.type === "always-fail"
+          ? { ...observed, pass: false, exitCode: 1, injected: true, fingerprint: "injected:always-fail" }
+          : observed;
         const previousScore = context.proof?.score;
         const direction = current.config.scoreDirection ?? "higher";
         const scoreImproved = Number.isFinite(proof.score) && Number.isFinite(previousScore)
           && (direction === "lower" ? proof.score < previousScore : proof.score > previousScore);
         context = appendContext(context, { proof, scoreImproved });
+        if (proof.injected) emit("proof.effective", { nodeId: current.id, ...proof });
         emit("proof.completed", { nodeId: current.id, ...proof });
         if (!proof.pass && failedProofs.includes(proof.fingerprint)) {
           emit("nonconvergence.detected", { nodeId: current.id, reason: "repeated-proof-fingerprint", fingerprint: proof.fingerprint });

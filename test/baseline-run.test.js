@@ -185,6 +185,21 @@ test("a Proof Step cannot modify the active checkout", { skip: process.platform 
   await assert.rejects(access(activeFile));
 });
 
+test("an always-fail Proof Injection preserves observed proof and safely stops", async (t) => {
+  const { root, repository } = await createRepository();
+  const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
+  t.after(async () => { evidence.close(); await rm(root, { recursive: true, force: true }); });
+  const definition = definitionWithProof('node -e "process.exit(0)"');
+  const run = await executeBaselineRun(definition, {
+    repository, worktreeRoot: path.join(root, "runs"), evidence, codex: createFakeCodexAdapter(),
+    proofInjection: { type: "always-fail", proofNodeId: "proof" },
+  });
+  const events = evidence.readRun(run.id).events;
+  assert.equal(run.stopReason, "repeated-proof-fingerprint");
+  assert.equal(events.find((event) => event.type === "proof.observed").pass, true);
+  assert.equal(events.find((event) => event.type === "proof.effective").pass, false);
+});
+
 test("the local Baseline Run API exposes live evidence and its Terminal State", async (t) => {
   const { root, repository } = await createRepository();
   const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
