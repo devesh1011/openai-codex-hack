@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCallback } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
 import { createFakeCodexAdapter, executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
-import { templates } from "../public/model.js";
+import { parseLoopFile, serializeLoopFile, templates } from "../public/model.js";
 import { createLoopcheckServer } from "../server.js";
 
 const execFile = promisify(execFileCallback);
@@ -24,11 +24,11 @@ const createRepository = async () => {
   return { root, repository };
 };
 
-const definitionWithProof = (command, iterations = 2) => {
+const definitionWithProof = (command, iterations = 2, scorePattern = "") => {
   const definition = structuredClone(templates["fix-until-tests-pass"]);
   definition.bounds.iterations = iterations;
-  definition.nodes.find((node) => node.type === "proof").config.command = command;
-  return definition;
+  definition.nodes.find((node) => node.type === "proof").config = { command, scorePattern };
+  return parseLoopFile(serializeLoopFile(definition));
 };
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -36,7 +36,7 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 test("Baseline Run succeeds in an isolated Run Workspace and records evidence", async (t) => {
   const { root, repository } = await createRepository();
   const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
-  const codex = createFakeCodexAdapter({ message: "Authentication fix prepared." });
+  const codex = createFakeCodexAdapter({ message: "Authentication fix prepared.", tokens: 42 });
   let run;
   t.after(async () => {
     if (run?.workspace) await execFile("git", ["worktree", "remove", "--force", run.workspace], { cwd: repository });
@@ -44,7 +44,7 @@ test("Baseline Run succeeds in an isolated Run Workspace and records evidence", 
     await rm(root, { recursive: true, force: true });
   });
 
-  run = await executeBaselineRun(definitionWithProof('node -e "process.exit(0)"'), {
+  run = await executeBaselineRun(definitionWithProof('node -e "const fs=require(\'node:fs\');fs.appendFileSync(\'README.md\', \'\\nevidence\\n\');fs.writeFileSync(\'untracked.txt\', \'untracked\\n\')"', 2, "score: (\\d+)"), {
     repository,
     worktreeRoot: path.join(root, "runs"),
     evidence,
@@ -63,7 +63,8 @@ test("Baseline Run succeeds in an isolated Run Workspace and records evidence", 
   assert.ok(stored.events.some((event) => event.type === "agent.started" && event.prompt === "Fix the failing authentication test."));
   assert.ok(stored.events.some((event) => event.type === "proof.completed" && event.pass));
   assert.ok(stored.events.some((event) => event.type === "agent.message" && event.text === "Authentication fix prepared."));
-  assert.ok(stored.events.some((event) => event.type === "run.usage" && event.iterations === 1));
+  assert.ok(stored.events.some((event) => event.type === "workspace.diff" && event.diff.includes("evidence") && event.diff.includes("untracked.txt")));
+  assert.ok(stored.events.some((event) => event.type === "run.usage" && event.iterations === 1 && event.tokens === 42 && event.elapsedMs >= 0));
 });
 
 test("a failed Baseline Run reuses its Codex thread then reaches Safe Stop", async (t) => {
@@ -90,7 +91,45 @@ test("a failed Baseline Run reuses its Codex thread then reaches Safe Stop", asy
   assert.equal(codex.threadIds.length, 1);
   assert.equal(codex.turns.length, 2);
   assert.equal(codex.turns[0].threadId, codex.turns[1].threadId);
+  assert.match(codex.turns[1].prompt, /Latest Effective Proof Result/);
+  assert.match(codex.turns[1].prompt, /"pass":false/);
   assert.equal(evidence.readRun(run.id).events.filter((event) => event.type === "proof.completed").length, 2);
+  assert.ok(evidence.readRun(run.id).events.some((event) => event.type === "node.completed" && event.nodeType === "safe-stop"));
+});
+
+test("a Proof Step stores an optional scalar score alongside passing proof", async (t) => {
+  const { root, repository } = await createRepository();
+  const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
+  const codex = createFakeCodexAdapter();
+  t.after(async () => { evidence.close(); await rm(root, { recursive: true, force: true }); });
+
+  const run = await executeBaselineRun(definitionWithProof('node -e "console.log(\'score: 42\')"', 2, "score: (\\d+)"), {
+    repository,
+    worktreeRoot: path.join(root, "runs"),
+    evidence,
+    codex,
+  });
+
+  assert.equal(run.terminal, "success");
+  assert.equal(evidence.readRun(run.id).events.find((event) => event.type === "proof.completed").score, 42);
+});
+
+test("a Proof Step cannot modify the active checkout", { skip: process.platform !== "darwin" }, async (t) => {
+  const { root, repository } = await createRepository();
+  const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
+  t.after(async () => { evidence.close(); await rm(root, { recursive: true, force: true }); });
+  const activeFile = path.join(repository, "escaped.txt");
+  const command = `node -e 'require("node:fs").writeFileSync(process.argv[1], "no")' ${JSON.stringify(activeFile)}`;
+
+  const run = await executeBaselineRun(definitionWithProof(command, 1), {
+    repository,
+    worktreeRoot: path.join(root, "runs"),
+    evidence,
+    codex: createFakeCodexAdapter(),
+  });
+
+  assert.equal(run.terminal, "safe-stop");
+  await assert.rejects(access(activeFile));
 });
 
 test("the local Baseline Run API exposes live evidence and its Terminal State", async (t) => {

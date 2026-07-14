@@ -35,10 +35,10 @@ const baselineRunId = (pathname) => pathname.match(/^\/api\/baseline-runs\/([0-9
 export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory, repository = rootDirectory, runBaseline = executeBaselineRun } = {}) => {
   const baselineRuns = new Map();
   return createServer(async (request, response) => {
-  const url = new URL(request.url, "http://localhost");
-  const name = loopName(url.pathname);
-  const runId = baselineRunId(url.pathname);
-  try {
+    const url = new URL(request.url, "http://localhost");
+    const name = loopName(url.pathname);
+    const runId = baselineRunId(url.pathname);
+    try {
     if (request.method === "POST" && url.pathname === "/api/baseline-runs") {
       const { definition } = await readJson(request);
       const validation = validateLoopDefinition(definition);
@@ -46,6 +46,8 @@ export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory, re
       const id = crypto.randomUUID();
       const live = { id, status: "starting", terminal: null, stopReason: null, workspace: null, threadId: null, events: [] };
       baselineRuns.set(id, live);
+      // ponytail: retain only the latest 50 live records; SQLite owns durable history.
+      while (baselineRuns.size > 50) baselineRuns.delete(baselineRuns.keys().next().value);
       void runBaseline(definition, {
         repository,
         runId: id,
@@ -89,11 +91,11 @@ export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory, re
     const body = await readFile(file);
     return send(response, 200, body, contentTypes[path.extname(file)] ?? "application/octet-stream");
   } catch (error) {
-    if (error.code === "ENOENT") return send(response, 404, JSON.stringify({ error: "Not found." }));
-    if (error instanceof SyntaxError) return send(response, 400, JSON.stringify({ error: "Invalid JSON." }));
-    return send(response, 500, JSON.stringify({ error: error.message }));
-  }
-});
+      if (error.code === "ENOENT") return send(response, 404, JSON.stringify({ error: "Not found." }));
+      if (error instanceof SyntaxError) return send(response, 400, JSON.stringify({ error: "Invalid JSON." }));
+      return send(response, 500, JSON.stringify({ error: error.message }));
+    }
+  });
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

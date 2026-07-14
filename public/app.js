@@ -36,6 +36,7 @@ const showToast = (message, isError = false) => {
 
 const nodeRunState = (id) => {
   if (state.mode !== "run") return "";
+  // ponytail: Loop Canvas graphs are compact; index evidence if run/event volume grows.
   const events = state.run?.events.filter((event) => event.nodeId === id) ?? [];
   const latest = events.at(-1);
   if (["node.started", "agent.started"].includes(latest?.type)) return "running";

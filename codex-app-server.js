@@ -92,7 +92,7 @@ export class CodexAppServer {
   }
 }
 
-export const createFakeCodexAdapter = ({ message = "Work completed." } = {}) => {
+export const createFakeCodexAdapter = ({ message = "Work completed.", tokens = 0 } = {}) => {
   let number = 0;
   return {
     threadIds: [],
@@ -104,6 +104,7 @@ export const createFakeCodexAdapter = ({ message = "Work completed." } = {}) => 
     },
     async turn({ threadId, prompt, onEvent }) {
       this.turns.push({ threadId, prompt });
+      if (tokens) onEvent({ method: "thread/tokenUsage/updated", params: { threadId, tokenUsage: { total: { totalTokens: tokens } } } });
       onEvent({ method: "item/completed", params: { threadId, item: { type: "agentMessage", text: message } } });
       return { turnId: `fake-turn-${this.turns.length}`, messages: [message] };
     },

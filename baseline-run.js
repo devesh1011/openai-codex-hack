@@ -1,6 +1,6 @@
 import { execFile as execFileCallback, spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -9,6 +9,7 @@ import { CodexAppServer, createFakeCodexAdapter } from "./codex-app-server.js";
 import { validateLoopDefinition } from "./public/model.js";
 
 const execFile = promisify(execFileCallback);
+const defaultEvidenceFile = path.join(homedir(), ".loopcheck", "history.sqlite");
 
 class RunEvidenceStore {
   constructor(filename) {
@@ -63,21 +64,52 @@ export const openEvidenceStore = async (filename) => {
   return new RunEvidenceStore(filename);
 };
 
-const runProof = (command, cwd) => new Promise((resolve, reject) => {
-  const child = spawn(command, { cwd, shell: true });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (chunk) => stdout += chunk);
-  child.stderr.on("data", (chunk) => stderr += chunk);
-  child.on("error", reject);
-  child.on("close", (exitCode) => resolve({ command, stdout, stderr, exitCode, pass: exitCode === 0 }));
-});
+const seatbeltPath = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
+const proofProfile = (readablePaths, writablePaths) => [
+  "(version 1)",
+  "(import \"system.sb\")",
+  "(allow process*)",
+  "(allow file-read-metadata)",
+  "(deny file-write*)",
+  "(allow file-write* (literal \"/dev/null\"))",
+  ...readablePaths.map((value) => `(allow file-read* (subpath \"${seatbeltPath(value)}\"))`),
+  ...writablePaths.map((value) => `(allow file-write* (subpath \"${seatbeltPath(value)}\"))`),
+].join(" ");
+
+const existingPaths = async (paths) => (await Promise.all(paths.map(async (value) => {
+  try { return await realpath(value); } catch { return null; }
+}))).filter(Boolean);
+
+const runProof = async (command, cwd) => {
+  if (process.platform !== "darwin") throw new Error("Safe Proof Step execution currently requires macOS.");
+  const gitDirectory = (await execFile("git", ["rev-parse", "--git-dir"], { cwd })).stdout.trim();
+  const writablePaths = await existingPaths([cwd, path.resolve(cwd, gitDirectory)]);
+  const nodePath = await realpath(process.execPath);
+  const readablePaths = await existingPaths([
+    ...writablePaths,
+    "/bin", "/sbin", "/usr", "/System", "/Library", "/Applications", "/private/var/select",
+    ...((process.env.PATH ?? "").split(path.delimiter)),
+    path.dirname(path.dirname(nodePath)),
+  ]);
+  return await new Promise((resolve, reject) => {
+    const child = spawn("/usr/bin/sandbox-exec", ["-p", proofProfile(readablePaths, writablePaths), "/bin/sh", "-c", command], { cwd });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => stdout += chunk);
+    child.stderr.on("data", (chunk) => stderr += chunk);
+    child.on("error", reject);
+    child.on("close", (exitCode) => resolve({ command, stdout, stderr, exitCode, pass: exitCode === 0 }));
+  });
+};
 
 const matches = (when, context) => {
   if (when === "always") return true;
   if (when === "proof.pass") return context.proof?.pass === true;
   if (when === "proof.fail") return context.proof?.pass === false;
-  if (when === "score.improved") return context.proof?.score !== null && context.proof?.score !== undefined;
+  // Ticket 03 supplies score direction and history; a scalar must never imply progress by itself.
+  if (when === "score.improved") return false;
+  if (when === "bounds.exceeded") return context.bounds.exceeded;
   return false;
 };
 
@@ -95,6 +127,31 @@ const workspaceFor = async (repository, worktreeRoot, runId) => {
   return workspace;
 };
 
+const latestProofPrompt = (prompt, proof) => {
+  if (!proof) return prompt;
+  const { command, stdout, stderr, exitCode, pass, score } = proof;
+  return `${prompt}\n\nLatest Effective Proof Result:\n${JSON.stringify({ command, stdout, stderr, exitCode, pass, score })}`;
+};
+
+const diffOutput = async (workspace, arguments_) => {
+  try {
+    return (await execFile("git", arguments_, { cwd: workspace })).stdout;
+  } catch (error) {
+    if (error.code === 1) return error.stdout;
+    throw error;
+  }
+};
+
+const workspaceDiff = async (workspace) => {
+  const [working, staged, untracked] = await Promise.all([
+    diffOutput(workspace, ["diff", "--binary", "--no-ext-diff"]),
+    diffOutput(workspace, ["diff", "--cached", "--binary", "--no-ext-diff"]),
+    execFile("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workspace }),
+  ]);
+  const newFiles = await Promise.all(untracked.stdout.split("\0").filter(Boolean).map((file) => diffOutput(workspace, ["diff", "--no-index", "--binary", "--", "/dev/null", file])));
+  return [staged, working, ...newFiles].join("");
+};
+
 export const executeBaselineRun = async (definition, {
   repository,
   worktreeRoot = path.join(tmpdir(), "loopcheck-runs"),
@@ -107,20 +164,30 @@ export const executeBaselineRun = async (definition, {
   const validation = validateLoopDefinition(definition);
   if (validation.errors.length) throw new Error(validation.errors.join(" "));
   const ownsEvidence = !evidence;
-  const store = evidence ?? await openEvidenceStore(path.join(repository, ".loopcheck", "history.sqlite"));
-  const run = { id: runId, status: "running", terminal: null, stopReason: null, workspace: null, workspaceDisposed: false, threadId: null, iterations: 0, tokens: 0, startedAt: new Date().toISOString(), completedAt: null, events: [] };
+  const store = evidence ?? await openEvidenceStore(defaultEvidenceFile);
+  const startedAtMs = Date.now();
+  const run = { id: runId, status: "running", terminal: null, stopReason: null, workspace: null, workspaceDisposed: false, threadId: null, iterations: 0, tokens: 0, elapsedMs: 0, startedAt: new Date().toISOString(), completedAt: null, events: [] };
   const emit = (type, payload = {}) => {
     const event = { sequence: run.events.length + 1, at: new Date().toISOString(), type, ...payload };
     run.events.push(event);
     store.append(run.id, event);
     onEvent(event);
   };
-  const finish = (terminal, stopReason) => {
+  const finish = async (terminal, stopReason) => {
     run.status = "completed";
     run.terminal = terminal;
     run.stopReason = stopReason;
+    run.elapsedMs = Date.now() - startedAtMs;
     run.completedAt = new Date().toISOString();
-    emit("run.usage", { iterations: run.iterations, tokens: run.tokens });
+    if (run.workspace) {
+      try {
+        const diff = await workspaceDiff(run.workspace);
+        emit("workspace.diff", { diff });
+      } catch (error) {
+        emit("workspace.diff.unavailable", { message: error.message });
+      }
+    }
+    emit("run.usage", { iterations: run.iterations, tokens: run.tokens, elapsedMs: run.elapsedMs });
     emit("run.completed", { terminal, stopReason, threadId: run.threadId, workspace: run.workspace });
     store.complete(run);
     return run;
@@ -130,21 +197,47 @@ export const executeBaselineRun = async (definition, {
   try {
     run.workspace = await workspaceFor(repository, worktreeRoot, run.id);
     emit("run.workspace.created", { workspace: run.workspace });
-    const context = { iteration: 0, proof: null };
+    const appendContext = (context, entry) => Object.freeze({ ...context, ...entry, evidence: [...context.evidence, entry] });
+    let context = Object.freeze({ iteration: 0, proof: null, bounds: { exceeded: false }, evidence: [] });
     let current = definition.nodes.find((node) => node.type === "start");
     while (current) {
       emit("node.started", { nodeId: current.id, nodeType: current.type });
       if (current.type === "success" || current.type === "safe-stop" || current.type === "run-error") {
         emit("node.completed", { nodeId: current.id, nodeType: current.type });
-        return finish(current.type, current.type === "success" ? "proof.pass" : "terminal-state");
+        return await finish(current.type, current.type === "success" ? "proof.pass" : "terminal-state");
       }
       if (current.type === "agent") {
-        if (context.iteration >= definition.bounds.iterations) return finish("safe-stop", "iteration-bound");
-        context.iteration += 1;
+        if (context.iteration >= definition.bounds.iterations) {
+          context = appendContext(context, { bounds: { exceeded: true, reason: "iteration-bound" } });
+          emit("bound.reached", { nodeId: current.id, reason: "iteration-bound" });
+          emit("node.completed", { nodeId: current.id, nodeType: current.type });
+          const terminal = definition.nodes.find((node) => node.type === "safe-stop");
+          if (terminal) {
+            emit("transition", { from: current.id, to: terminal.id, when: "bounds.exceeded" });
+            emit("node.started", { nodeId: terminal.id, nodeType: terminal.type });
+            emit("node.completed", { nodeId: terminal.id, nodeType: terminal.type });
+          }
+          return await finish("safe-stop", "iteration-bound");
+        }
+        context = appendContext(context, { iteration: context.iteration + 1 });
         run.iterations = context.iteration;
-        emit("agent.started", { nodeId: current.id, iteration: context.iteration, prompt: current.config.prompt });
+        const prompt = latestProofPrompt(current.config.prompt, context.proof);
+        emit("agent.started", { nodeId: current.id, iteration: context.iteration, prompt });
         if (!run.threadId) run.threadId = await codex.start({ cwd: run.workspace });
-        const turn = await codex.turn({ threadId: run.threadId, prompt: current.config.prompt, onEvent: (event) => emit("codex.event", { nodeId: current.id, event }) });
+        const turn = await codex.turn({
+          threadId: run.threadId,
+          prompt,
+          onEvent: (event) => {
+            if (event.method === "thread/tokenUsage/updated") {
+              run.tokens = event.params.tokenUsage.total.totalTokens;
+              emit("run.usage", { iterations: run.iterations, tokens: run.tokens });
+            } else if (event.method === "item/reasoning/summaryTextDelta") {
+              emit("codex.reasoning.summary", { nodeId: current.id, text: event.params.delta });
+            } else if (!event.method.startsWith("item/reasoning/")) {
+              emit("codex.event", { nodeId: current.id, event });
+            }
+          },
+        });
         for (const text of turn.messages) emit("agent.message", { nodeId: current.id, text });
       }
       if (current.type === "proof") {
@@ -153,7 +246,7 @@ export const executeBaselineRun = async (definition, {
           const match = new RegExp(current.config.scorePattern).exec(`${proof.stdout}${proof.stderr}`);
           proof.score = match ? Number(match[1]) : null;
         }
-        context.proof = proof;
+        context = appendContext(context, { proof });
         emit("proof.completed", { nodeId: current.id, ...proof });
       }
       if (!["start", "agent", "proof", "decision"].includes(current.type)) throw new Error(`${current.type} execution is not available in this Baseline Run.`);
@@ -162,7 +255,7 @@ export const executeBaselineRun = async (definition, {
     }
     throw new Error("Loop Definition has no Start node.");
   } catch (error) {
-    return finish("run-error", error.message);
+    return await finish("run-error", error.message);
   } finally {
     codex.close();
     if (!keepWorkspace && run.workspace) {
