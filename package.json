@@ -5,6 +5,6 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check public/model.js && node --check public/app.js"
+    "check": "node --check server.js && node --check baseline-run.js && node --check codex-app-server.js && node --check public/model.js && node --check public/app.js"
   }
 }

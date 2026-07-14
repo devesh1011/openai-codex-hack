@@ -9,6 +9,8 @@ const inspector = $("#inspector-content");
 const title = $("#canvas-title");
 const status = $("#connection-status");
 const toast = $("#toast");
+const modePill = $("#mode-pill");
+const runButton = $("#run-baseline");
 
 const labels = {
   start: "Start", agent: "Agent Step", proof: "Proof Step", judge: "Judge Step", approval: "Approval Step", decision: "Decision Step", success: "Success", "safe-stop": "Safe Stop", "run-error": "Run Error",
@@ -20,7 +22,7 @@ const defaults = {
   approval: { prompt: "Approve semantic completion?" },
   decision: { rules: [] },
 };
-let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [] };
+let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [], mode: "edit", run: null };
 let toastTimer;
 
 const nodeById = (id) => state.definition.nodes.find((node) => node.id === id);
@@ -30,6 +32,28 @@ const showToast = (message, isError = false) => {
   toast.className = `toast show${isError ? " error" : ""}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.className = "toast", 2400);
+};
+
+const nodeRunState = (id) => {
+  if (state.mode !== "run") return "";
+  const events = state.run?.events.filter((event) => event.nodeId === id) ?? [];
+  const latest = events.at(-1);
+  if (["node.started", "agent.started"].includes(latest?.type)) return "running";
+  if (latest) return "completed";
+  return "";
+};
+
+const renderMode = () => {
+  const running = state.mode === "run";
+  modePill.innerHTML = `<span class="signal"></span> ${running ? "RUN MODE" : "EDIT MODE"}`;
+  modePill.classList.toggle("running", running);
+  runButton.disabled = running && state.run?.status !== "completed";
+  runButton.textContent = running ? (state.run?.status === "completed" ? "Return to edit" : "Baseline running") : "Run Baseline ↗";
+  document.body.classList.toggle("is-running", running);
+  picker.disabled = running;
+  $("#new-loop").disabled = running;
+  $("#save-loop").disabled = running;
+  document.querySelectorAll("[data-node-type]").forEach((button) => button.disabled = running);
 };
 
 const edgePath = (from, to) => {
@@ -58,16 +82,17 @@ const renderGraph = () => {
   renderEdges();
   for (const current of state.definition.nodes) {
     const card = document.createElement("article");
-    card.className = `loop-node ${current.type}${state.selectedNode === current.id ? " selected" : ""}`;
+    card.className = `loop-node ${current.type} ${nodeRunState(current.id)}${state.selectedNode === current.id ? " selected" : ""}`;
     card.style.left = `${current.x}px`; card.style.top = `${current.y}px`; card.tabIndex = 0;
     const type = document.createElement("span"); type.className = "node-type"; type.textContent = labels[current.type];
     const name = document.createElement("span"); name.className = "node-label"; name.textContent = current.label;
     const id = document.createElement("span"); id.className = "node-id"; id.textContent = current.id;
-    const port = document.createElement("button"); port.className = `signal-port${state.connectFrom === current.id ? " armed" : ""}`; port.type = "button"; port.ariaLabel = `Connect from ${current.label}`;
+    const port = document.createElement("button"); port.className = `signal-port${state.connectFrom === current.id ? " armed" : ""}`; port.type = "button"; port.disabled = state.mode === "run"; port.ariaLabel = `Connect from ${current.label}`;
     port.addEventListener("click", (event) => { event.stopPropagation(); state.connectFrom = state.connectFrom === current.id ? null : current.id; renderGraph(); renderStatus(); });
     card.append(type, name, id, port);
     let dragging = false; let moved = false; let offsetX = 0; let offsetY = 0;
     card.addEventListener("pointerdown", (event) => {
+      if (state.mode === "run") return;
       if (event.target === port) return;
       dragging = true; moved = false; offsetX = event.clientX - current.x; offsetY = event.clientY - current.y; card.setPointerCapture(event.pointerId);
     });
@@ -77,6 +102,7 @@ const renderGraph = () => {
     });
     card.addEventListener("pointerup", () => { dragging = false; });
     card.addEventListener("click", () => {
+      if (state.mode === "run") { state.selectedNode = current.id; renderInspector(); return; }
       if (moved) return;
       if (state.connectFrom && state.connectFrom !== current.id) {
         const exists = state.definition.edges.some((edge) => edge.from === state.connectFrom && edge.to === current.id);
@@ -91,6 +117,11 @@ const renderGraph = () => {
 };
 
 const renderStatus = () => {
+  if (state.mode === "run") {
+    status.textContent = state.run?.terminal ? `${state.run.terminal.toUpperCase()} · ${state.run.stopReason}` : `Baseline Run · ${state.run?.events.length ?? 0} evidence events`;
+    status.classList.add("armed");
+    return;
+  }
   const from = nodeById(state.connectFrom);
   status.textContent = from ? `Signal armed from ${from.label} — select destination` : "Select a signal port to connect";
   status.classList.toggle("armed", Boolean(from));
@@ -99,7 +130,7 @@ const renderStatus = () => {
 const addField = (parent, label, value, onChange, { multiline = false, type = "text" } = {}) => {
   const wrap = document.createElement("div"); wrap.className = "field";
   const caption = document.createElement("label"); caption.textContent = label;
-  const input = document.createElement(multiline ? "textarea" : "input"); input.type = type; input.value = value ?? "";
+  const input = document.createElement(multiline ? "textarea" : "input"); if (!multiline) input.type = type; input.value = value ?? ""; input.disabled = state.mode === "run";
   input.addEventListener(multiline ? "input" : "change", () => { onChange(input.value); renderGraph(); renderValidation(); });
   wrap.append(caption, input); parent.append(wrap);
 };
@@ -109,6 +140,19 @@ const removeNode = (id) => {
   state.definition.edges = state.definition.edges.filter((edge) => edge.from !== id && edge.to !== id);
   state.selectedNode = null;
   renderAll();
+};
+
+const appendRunEvidence = (parent) => {
+  if (state.mode !== "run" || !state.run) return;
+  const panel = document.createElement("section"); panel.className = "run-evidence";
+  const kicker = document.createElement("span"); kicker.className = "section-kicker"; kicker.textContent = "BASELINE RUN";
+  const outcome = document.createElement("strong"); outcome.textContent = state.run.terminal ? `${state.run.terminal.toUpperCase()} / ${state.run.stopReason}` : state.run.status.toUpperCase();
+  const meta = document.createElement("p"); meta.textContent = `${state.run.events.length} events · ${state.run.threadId ?? "starting Codex"}`;
+  panel.append(kicker, outcome, meta);
+  if (state.run.workspace) { const workspace = document.createElement("code"); workspace.textContent = state.run.workspace; panel.append(workspace); }
+  const relevant = state.run.events.filter((event) => !state.selectedNode || event.nodeId === state.selectedNode).slice(-4);
+  for (const event of relevant) { const line = document.createElement("p"); line.className = "evidence-line"; line.textContent = event.text ?? event.command ?? event.type; panel.append(line); }
+  parent.append(panel);
 };
 
 const renderInspector = () => {
@@ -125,10 +169,11 @@ const renderInspector = () => {
     const name = document.createElement("span"); name.textContent = `${edge.from} → ${edge.to}`;
     const select = document.createElement("select");
     for (const condition of routeConditions) { const option = new Option(condition, condition, false, edge.when === condition); select.append(option); }
-    select.addEventListener("change", () => { edge.when = select.value; renderGraph(); renderValidation(); });
-    const remove = document.createElement("button"); remove.textContent = "×"; remove.ariaLabel = `Remove connection ${edge.id}`; remove.addEventListener("click", () => { state.definition.edges = state.definition.edges.filter((candidate) => candidate.id !== edge.id); renderAll(); });
+    select.disabled = state.mode === "run"; select.addEventListener("change", () => { edge.when = select.value; renderGraph(); renderValidation(); });
+    const remove = document.createElement("button"); remove.textContent = "×"; remove.disabled = state.mode === "run"; remove.ariaLabel = `Remove connection ${edge.id}`; remove.addEventListener("click", () => { state.definition.edges = state.definition.edges.filter((candidate) => candidate.id !== edge.id); renderAll(); });
     row.append(name, select, remove); ruleLine.append(row);
   }
+  appendRunEvidence(inspector);
   const current = nodeById(state.selectedNode);
   const divider = document.createElement("hr"); divider.className = "divider"; inspector.append(divider);
   if (!current) { const empty = document.createElement("p"); empty.className = "empty-inspector"; empty.textContent = "Select a Loop Canvas card to configure it."; inspector.append(empty); return; }
@@ -141,7 +186,7 @@ const renderInspector = () => {
   if (current.type === "approval") addField(nodeFields, "Approval prompt", current.config.prompt, (value) => { current.config.prompt = value; }, { multiline: true });
   if (current.type === "decision") addField(nodeFields, "Structured rules (JSON)", JSON.stringify(current.config.rules ?? [], null, 2), (value) => { try { current.config.rules = JSON.parse(value); } catch { showToast("Decision rules must be valid JSON.", true); } }, { multiline: true });
   inspector.append(nodeFields);
-  const remove = document.createElement("button"); remove.className = "button danger"; remove.textContent = "Remove node"; remove.addEventListener("click", () => removeNode(current.id)); inspector.append(remove);
+  const remove = document.createElement("button"); remove.className = "button danger"; remove.disabled = state.mode === "run"; remove.textContent = "Remove node"; remove.addEventListener("click", () => removeNode(current.id)); inspector.append(remove);
 };
 
 const renderValidation = () => {
@@ -155,7 +200,7 @@ const renderValidation = () => {
   return result;
 };
 
-const renderAll = () => { renderGraph(); renderStatus(); renderInspector(); renderValidation(); };
+const renderAll = () => { renderMode(); renderGraph(); renderStatus(); renderInspector(); renderValidation(); };
 
 const refreshPicker = async () => {
   try { state.saved = await fetch("/api/loops").then((response) => response.ok ? response.json() : []); } catch { state.saved = []; }
@@ -168,6 +213,7 @@ const refreshPicker = async () => {
 };
 
 picker.addEventListener("change", async () => {
+  if (state.mode === "run") return;
   const [kind, name] = picker.value.split(":");
   state.definition = kind === "template" ? structuredClone(templates[name]) : await fetch(`/api/loops/${name}`).then((response) => response.json());
   state.selectedNode = null; state.connectFrom = null; renderAll();
@@ -183,7 +229,30 @@ $("#save-loop").addEventListener("click", async () => {
   await refreshPicker(); picker.value = `saved:${name}`; showToast(`${name}.yaml saved locally.`);
 });
 
+const pollBaselineRun = async (id) => {
+  const response = await fetch(`/api/baseline-runs/${id}`);
+  if (!response.ok) return showToast("Baseline Run could not be read.", true);
+  state.run = await response.json();
+  renderAll();
+  if (state.run.status !== "completed") window.setTimeout(() => pollBaselineRun(id), 350);
+};
+
+runButton.addEventListener("click", async () => {
+  if (state.mode === "run") {
+    if (state.run?.status === "completed") { state.mode = "edit"; renderAll(); }
+    return;
+  }
+  if (renderValidation().errors.length) return showToast("Resolve structural errors before running.", true);
+  const response = await fetch("/api/baseline-runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ definition: state.definition }) });
+  if (!response.ok) return showToast("Baseline Run could not start.", true);
+  state.mode = "run";
+  state.run = { ...(await response.json()), status: "starting", events: [] };
+  renderAll();
+  pollBaselineRun(state.run.id);
+});
+
 document.querySelectorAll("[data-node-type]").forEach((button) => button.addEventListener("click", () => {
+  if (state.mode === "run") return;
   const type = button.dataset.nodeType;
   const id = `${type}-${crypto.randomUUID().slice(0, 8)}`;
   const offset = state.definition.nodes.length * 27;
@@ -192,6 +261,7 @@ document.querySelectorAll("[data-node-type]").forEach((button) => button.addEven
 }));
 
 document.addEventListener("keydown", (event) => {
+  if (state.mode === "run") return;
   if (event.key !== "Delete" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   const current = nodeById(state.selectedNode); if (!current) return;
   removeNode(current.id);
