@@ -1,4 +1,4 @@
-import { blankLoopDefinition, nodeTypes, routeConditions, templates, validateLoopDefinition } from "./model.js";
+import { blankLoopDefinition, routeConditions, templates, validateLoopDefinition } from "./model.js";
 
 const $ = (selector) => document.querySelector(selector);
 const picker = $("#definition-picker");
@@ -20,7 +20,7 @@ const defaults = {
   approval: { prompt: "Approve semantic completion?" },
   decision: { rules: [] },
 };
-let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, selectedEdge: null, connectFrom: null, saved: [] };
+let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [] };
 let toastTimer;
 
 const nodeById = (id) => state.definition.nodes.find((node) => node.id === id);
@@ -47,7 +47,7 @@ const renderEdges = () => {
   for (const edge of state.definition.edges) {
     const from = nodeById(edge.from); const to = nodeById(edge.to); if (!from || !to) continue;
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", edgePath(from, to)); path.setAttribute("class", `edge${state.selectedEdge === edge.id ? " selected" : ""}`); path.setAttribute("marker-end", "url(#arrow)"); edgeLayer.append(path);
+    path.setAttribute("d", edgePath(from, to)); path.setAttribute("class", "edge"); path.setAttribute("marker-end", "url(#arrow)"); edgeLayer.append(path);
     const label = document.createElementNS("http://www.w3.org/2000/svg", "text"); label.setAttribute("x", (from.x + to.x + 174) / 2); label.setAttribute("y", (from.y + to.y) / 2 + 31); label.setAttribute("class", "edge-label"); label.textContent = edge.when ?? "always"; edgeLayer.append(label);
   }
 };
@@ -83,7 +83,7 @@ const renderGraph = () => {
         if (!exists) state.definition.edges.push({ id: `edge-${crypto.randomUUID().slice(0, 8)}`, from: state.connectFrom, to: current.id, when: "always" });
         state.connectFrom = null;
       }
-      state.selectedNode = current.id; state.selectedEdge = null; renderAll();
+      state.selectedNode = current.id; renderAll();
     });
     card.addEventListener("keydown", (event) => { if (event.key === "Enter") card.click(); });
     nodeLayer.append(card);
@@ -102,6 +102,13 @@ const addField = (parent, label, value, onChange, { multiline = false, type = "t
   const input = document.createElement(multiline ? "textarea" : "input"); input.type = type; input.value = value ?? "";
   input.addEventListener(multiline ? "input" : "change", () => { onChange(input.value); renderGraph(); renderValidation(); });
   wrap.append(caption, input); parent.append(wrap);
+};
+
+const removeNode = (id) => {
+  state.definition.nodes = state.definition.nodes.filter((node) => node.id !== id);
+  state.definition.edges = state.definition.edges.filter((edge) => edge.from !== id && edge.to !== id);
+  state.selectedNode = null;
+  renderAll();
 };
 
 const renderInspector = () => {
@@ -134,7 +141,7 @@ const renderInspector = () => {
   if (current.type === "approval") addField(nodeFields, "Approval prompt", current.config.prompt, (value) => { current.config.prompt = value; }, { multiline: true });
   if (current.type === "decision") addField(nodeFields, "Structured rules (JSON)", JSON.stringify(current.config.rules ?? [], null, 2), (value) => { try { current.config.rules = JSON.parse(value); } catch { showToast("Decision rules must be valid JSON.", true); } }, { multiline: true });
   inspector.append(nodeFields);
-  const remove = document.createElement("button"); remove.className = "button danger"; remove.textContent = "Remove node"; remove.addEventListener("click", () => { state.definition.nodes = state.definition.nodes.filter((node) => node.id !== current.id); state.definition.edges = state.definition.edges.filter((edge) => edge.from !== current.id && edge.to !== current.id); state.selectedNode = null; renderAll(); }); inspector.append(remove);
+  const remove = document.createElement("button"); remove.className = "button danger"; remove.textContent = "Remove node"; remove.addEventListener("click", () => removeNode(current.id)); inspector.append(remove);
 };
 
 const renderValidation = () => {
@@ -163,7 +170,7 @@ const refreshPicker = async () => {
 picker.addEventListener("change", async () => {
   const [kind, name] = picker.value.split(":");
   state.definition = kind === "template" ? structuredClone(templates[name]) : await fetch(`/api/loops/${name}`).then((response) => response.json());
-  state.selectedNode = null; state.selectedEdge = null; state.connectFrom = null; renderAll();
+  state.selectedNode = null; state.connectFrom = null; renderAll();
 });
 
 $("#new-loop").addEventListener("click", () => { state.definition = blankLoopDefinition(); state.selectedNode = null; state.connectFrom = null; renderAll(); });
@@ -187,12 +194,8 @@ document.querySelectorAll("[data-node-type]").forEach((button) => button.addEven
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Delete" || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   const current = nodeById(state.selectedNode); if (!current) return;
-  state.definition.nodes = state.definition.nodes.filter((node) => node.id !== current.id);
-  state.definition.edges = state.definition.edges.filter((edge) => edge.from !== current.id && edge.to !== current.id);
-  state.selectedNode = null; renderAll();
+  removeNode(current.id);
 });
-
-if (!nodeTypes.length) showToast("No Loop Canvas components configured.", true);
 await refreshPicker();
 picker.value = "template:fix-until-tests-pass";
 renderAll();

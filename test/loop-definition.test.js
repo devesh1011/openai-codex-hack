@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -33,6 +33,10 @@ test("Loop Author can save and reopen every valid template", async (t) => {
     body: JSON.stringify(edited),
   });
   assert.equal(save.status, 204);
+
+  const loopFile = await readFile(path.join(loopDirectory, "authentication-loop.yaml"), "utf8");
+  assert.match(loopFile, /^name: "authentication-loop"$/m);
+  assert.match(loopFile, /^nodes:$/m);
 
   const reopen = await fetch(`${origin}/api/loops/authentication-loop`);
   assert.equal(reopen.status, 200);
@@ -87,4 +91,14 @@ test("every cycle requires proof and paths to Success and Safe Stop", () => {
   assert.match(messages, /cycle.*proof/i);
   assert.match(messages, /cycle.*Success/i);
   assert.match(messages, /cycle.*Safe Stop/i);
+});
+
+test("failed proof cannot route automatically to Success", () => {
+  const invalid = structuredClone(templates["fix-until-tests-pass"]);
+  invalid.edges.find((edge) => edge.id === "route-success").when = "proof.fail";
+
+  assert.match(
+    validateLoopDefinition(invalid).errors.join("\n"),
+    /Success.*deterministic Proof Result or Approval/i,
+  );
 });

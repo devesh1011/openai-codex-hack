@@ -99,6 +99,57 @@ export const templates = {
 
 export const blankLoopDefinition = () => loop("Untitled Loop", [], []);
 
+export const serializeLoopFile = (definition) => [
+  `version: ${definition.version}`,
+  `name: ${JSON.stringify(definition.name)}`,
+  "bounds:",
+  `  iterations: ${definition.bounds.iterations}`,
+  `  tokens: ${definition.bounds.tokens}`,
+  `  wallClockSeconds: ${definition.bounds.wallClockSeconds}`,
+  "nodes:",
+  ...definition.nodes.flatMap((current) => [
+    `  - id: ${JSON.stringify(current.id)}`,
+    `    type: ${JSON.stringify(current.type)}`,
+    `    label: ${JSON.stringify(current.label)}`,
+    `    x: ${current.x}`,
+    `    y: ${current.y}`,
+    `    config: ${JSON.stringify(current.config ?? {})}`,
+  ]),
+  "edges:",
+  ...definition.edges.flatMap((edge) => [
+    `  - id: ${JSON.stringify(edge.id)}`,
+    `    from: ${JSON.stringify(edge.from)}`,
+    `    to: ${JSON.stringify(edge.to)}`,
+    `    when: ${JSON.stringify(edge.when ?? "always")}`,
+  ]),
+  "",
+].join("\n");
+
+export const parseLoopFile = (source) => {
+  const definition = { bounds: {}, nodes: [], edges: [] };
+  let section = null;
+  let current = null;
+  for (const line of source.split("\n")) {
+    if (!line) continue;
+    const sectionMatch = line.match(/^([a-zA-Z]+):$/);
+    if (sectionMatch) { section = sectionMatch[1]; current = null; continue; }
+    const topLevel = line.match(/^([a-zA-Z]+): (.+)$/);
+    if (topLevel) { definition[topLevel[1]] = JSON.parse(topLevel[2]); continue; }
+    const item = line.match(/^  - ([a-zA-Z]+): (.+)$/);
+    if (item && ["nodes", "edges"].includes(section)) {
+      current = { [item[1]]: JSON.parse(item[2]) };
+      definition[section].push(current);
+      continue;
+    }
+    const currentProperty = line.match(/^    ([a-zA-Z]+): (.+)$/);
+    if (currentProperty && current) { current[currentProperty[1]] = JSON.parse(currentProperty[2]); continue; }
+    const boundProperty = line.match(/^  ([a-zA-Z]+): (.+)$/);
+    if (boundProperty && section === "bounds") { definition.bounds[boundProperty[1]] = JSON.parse(boundProperty[2]); continue; }
+    throw new SyntaxError("Invalid Loop File YAML.");
+  }
+  return definition;
+};
+
 const neighborsFor = (definition) => {
   const neighbors = new Map(definition.nodes.map(({ id }) => [id, []]));
   for (const edge of definition.edges) {
@@ -203,20 +254,21 @@ export const validateLoopDefinition = (definition) => {
   if (!safeStops.length) errors.push("A Safe Stop Terminal State is required.");
 
   const seenPaths = new Set();
-  const paths = [[start.id, start.type === "proof" || start.type === "approval"]];
+  const paths = [[start.id, false, false]];
   while (paths.length) {
-    const [id, hasEvidence] = paths.pop();
-    const pathKey = `${id}:${hasEvidence}`;
+    const [id, hasProof, hasApproval] = paths.pop();
+    const pathKey = `${id}:${hasProof}:${hasApproval}`;
     if (seenPaths.has(pathKey)) continue;
     seenPaths.add(pathKey);
     const current = nodes.find((candidate) => candidate.id === id);
-    if (current.type === "success" && !hasEvidence) {
-      errors.push("Success is reachable without proof or Approval.");
+    if (current.type === "success" && !hasProof && !hasApproval) {
+      errors.push("Success requires a deterministic Proof Result or Approval.");
       break;
     }
-    for (const next of neighbors.get(id) ?? []) {
-      const nextNode = nodes.find((candidate) => candidate.id === next);
-      paths.push([next, hasEvidence || nextNode.type === "proof" || nextNode.type === "approval"]);
+    for (const edge of edges.filter((candidate) => candidate.from === id)) {
+      const proof = hasProof || ["proof.pass", "score.improved"].includes(edge.when);
+      const approval = hasApproval || edge.when === "approval.accepted";
+      paths.push([edge.to, proof, approval]);
     }
   }
 

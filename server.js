@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { validateLoopDefinition } from "./public/model.js";
+import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "./public/model.js";
 
 const rootDirectory = path.dirname(fileURLToPath(import.meta.url));
 const publicDirectory = path.join(rootDirectory, "public");
@@ -39,8 +39,8 @@ export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory } =
       return send(response, 200, JSON.stringify(loops));
     }
     if (name && request.method === "GET") {
-      const definition = await readFile(path.join(loopDirectory, `${name}.yaml`), "utf8");
-      return send(response, 200, definition);
+      const source = await readFile(path.join(loopDirectory, `${name}.yaml`), "utf8");
+      return send(response, 200, JSON.stringify(parseLoopFile(source)));
     }
     if (name && request.method === "PUT") {
       const definition = await readJson(request);
@@ -50,7 +50,7 @@ export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory } =
       const target = path.join(loopDirectory, `${name}.yaml`);
       const temporary = `${target}.${crypto.randomUUID()}.tmp`;
       try {
-        await writeFile(temporary, `${JSON.stringify(definition, null, 2)}\n`);
+        await writeFile(temporary, serializeLoopFile(definition));
         await rename(temporary, target);
       } finally {
         await rm(temporary, { force: true });
