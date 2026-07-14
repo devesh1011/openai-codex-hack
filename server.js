@@ -1,0 +1,77 @@
+import { createServer } from "node:http";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { validateLoopDefinition } from "./public/model.js";
+
+const rootDirectory = path.dirname(fileURLToPath(import.meta.url));
+const publicDirectory = path.join(rootDirectory, "public");
+const defaultLoopDirectory = path.join(rootDirectory, ".loopcheck", "loops");
+const contentTypes = { ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
+
+const send = (response, status, body, type = "application/json; charset=utf-8") => {
+  response.writeHead(status, { "content-type": type });
+  response.end(body);
+};
+
+const readJson = async (request) => {
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 1_000_000) throw new Error("Request body is too large.");
+  }
+  return JSON.parse(body);
+};
+
+const loopName = (pathname) => {
+  const match = pathname.match(/^\/api\/loops\/([a-z0-9][a-z0-9-]{0,63})$/i);
+  return match?.[1] ?? null;
+};
+
+export const createLoopcheckServer = ({ loopDirectory = defaultLoopDirectory } = {}) => createServer(async (request, response) => {
+  const url = new URL(request.url, "http://localhost");
+  const name = loopName(url.pathname);
+  try {
+    if (request.method === "GET" && url.pathname === "/api/loops") {
+      await mkdir(loopDirectory, { recursive: true });
+      const loops = (await readdir(loopDirectory)).filter((file) => file.endsWith(".yaml")).map((file) => file.slice(0, -5)).sort();
+      return send(response, 200, JSON.stringify(loops));
+    }
+    if (name && request.method === "GET") {
+      const definition = await readFile(path.join(loopDirectory, `${name}.yaml`), "utf8");
+      return send(response, 200, definition);
+    }
+    if (name && request.method === "PUT") {
+      const definition = await readJson(request);
+      const result = validateLoopDefinition(definition);
+      if (result.errors.length) return send(response, 422, JSON.stringify(result));
+      await mkdir(loopDirectory, { recursive: true });
+      const target = path.join(loopDirectory, `${name}.yaml`);
+      const temporary = `${target}.${crypto.randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, `${JSON.stringify(definition, null, 2)}\n`);
+        await rename(temporary, target);
+      } finally {
+        await rm(temporary, { force: true });
+      }
+      return send(response, 204, "");
+    }
+    if (url.pathname.startsWith("/api/")) return send(response, 404, JSON.stringify({ error: "Not found." }));
+
+    const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    const file = path.resolve(publicDirectory, requested);
+    if (!file.startsWith(`${publicDirectory}${path.sep}`) && file !== path.join(publicDirectory, "index.html")) return send(response, 403, "Forbidden", "text/plain; charset=utf-8");
+    const body = await readFile(file);
+    return send(response, 200, body, contentTypes[path.extname(file)] ?? "application/octet-stream");
+  } catch (error) {
+    if (error.code === "ENOENT") return send(response, 404, JSON.stringify({ error: "Not found." }));
+    if (error instanceof SyntaxError) return send(response, 400, JSON.stringify({ error: "Invalid JSON." }));
+    return send(response, 500, JSON.stringify({ error: error.message }));
+  }
+});
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const server = createLoopcheckServer();
+  server.listen(4173, "127.0.0.1", () => console.log("Loopcheck at http://127.0.0.1:4173"));
+}
