@@ -1,0 +1,10 @@
+version: 1
+name: "Transient proof failure"
+proofNodeId: "proof"
+injection: "fail-N-then-pass"
+failureCount: 2
+expectation:
+  terminal: "success"
+  stopReason: "proof.pass"
+  maxIterations: 3
+  maxTokens: 50000

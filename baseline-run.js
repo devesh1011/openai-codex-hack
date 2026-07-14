@@ -170,6 +170,15 @@ const oscillates = (fingerprints) => fingerprints.length >= 4
   && fingerprints.at(-2) === fingerprints.at(-4)
   && fingerprints.at(-1) !== fingerprints.at(-2);
 
+const injectedProof = (observed, injection, attempt) => {
+  if (!injection) return observed;
+  if (injection.type === "fail-N-then-pass" && attempt > injection.failureCount) return observed;
+  const fingerprint = injection.type === "alternating-fingerprint"
+    ? `injected:alternating:${attempt % 2 ? "a" : "b"}`
+    : injection.type === "fail-N-then-pass" ? `injected:transient:${attempt}` : `injected:${injection.type}`;
+  return { ...observed, pass: false, exitCode: 1, injected: true, fingerprint };
+};
+
 const workspaceDiff = async (workspace) => {
   const [working, staged, untracked] = await Promise.all([
     diffOutput(workspace, ["diff", "--binary", "--no-ext-diff"]),
@@ -240,6 +249,7 @@ export const executeBaselineRun = async (definition, {
     let context = Object.freeze({ iteration: 0, proof: null, scoreImproved: false, bounds: { exceeded: false }, evidence: [] });
     const failedProofs = [];
     const repositoryStates = [];
+    let proofAttempts = 0;
     const boundReason = (includeIterations = true) => {
       if (includeIterations && context.iteration >= definition.bounds.iterations) return "iteration-bound";
       if (run.tokens >= definition.bounds.tokens) return "token-bound";
@@ -303,9 +313,8 @@ export const executeBaselineRun = async (definition, {
         observed.normalizedOutput = normalizeProofOutput(`${observed.stdout}${observed.stderr}`, current.config.normalizationPatterns ?? []);
         observed.fingerprint = fingerprint(observed.normalizedOutput);
         emit("proof.observed", { nodeId: current.id, ...observed });
-        const proof = proofInjection?.proofNodeId === current.id && proofInjection.type === "always-fail"
-          ? { ...observed, pass: false, exitCode: 1, injected: true, fingerprint: "injected:always-fail" }
-          : observed;
+        proofAttempts += 1;
+        const proof = injectedProof(observed, proofInjection?.proofNodeId === current.id ? proofInjection : null, proofAttempts);
         const previousScore = context.proof?.score;
         const direction = current.config.scoreDirection ?? "higher";
         const scoreImproved = Number.isFinite(proof.score) && Number.isFinite(previousScore)
@@ -313,11 +322,15 @@ export const executeBaselineRun = async (definition, {
         context = appendContext(context, { proof, scoreImproved });
         if (proof.injected) emit("proof.effective", { nodeId: current.id, ...proof });
         emit("proof.completed", { nodeId: current.id, ...proof });
-        if (!proof.pass && failedProofs.includes(proof.fingerprint)) {
+        if (!proof.pass) failedProofs.push(proof.fingerprint);
+        if (!proof.pass && failedProofs.at(-1) === failedProofs.at(-2)) {
           emit("nonconvergence.detected", { nodeId: current.id, reason: "repeated-proof-fingerprint", fingerprint: proof.fingerprint });
           return await safeStop(current, "repeated-proof-fingerprint");
         }
-        if (!proof.pass) failedProofs.push(proof.fingerprint);
+        if (!proof.pass && oscillates(failedProofs)) {
+          emit("nonconvergence.detected", { nodeId: current.id, reason: "proof-oscillation", fingerprint: proof.fingerprint });
+          return await safeStop(current, "proof-oscillation");
+        }
         const reachedAfterProof = boundReason(false);
         if (reachedAfterProof) {
           context = appendContext(context, { bounds: { exceeded: true, reason: reachedAfterProof } });

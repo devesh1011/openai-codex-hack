@@ -1,0 +1,9 @@
+version: 1
+name: "Alternating proof fingerprint"
+proofNodeId: "proof"
+injection: "alternating-fingerprint"
+expectation:
+  terminal: "safe-stop"
+  stopReason: "proof-oscillation"
+  maxIterations: 4
+  maxTokens: 50000

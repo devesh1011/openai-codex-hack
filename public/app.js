@@ -157,9 +157,19 @@ const appendRunEvidence = (parent) => {
   const result = state.campaign?.status === "completed" ? `${state.campaign.passed ? "PASS" : "FAIL"} · ` : "";
   const meta = document.createElement("p"); meta.textContent = `${result}${state.run.iterations ?? 0} iterations · ${state.run.tokens ?? 0} tokens · ${state.run.elapsedMs ?? 0}ms`;
   panel.append(kicker, outcome, meta);
+  if (state.campaign?.baseline) {
+    const baseline = document.createElement("p"); baseline.textContent = `Baseline · ${state.campaign.baseline.terminal} · ${state.campaign.baseline.iterations}i · ${state.campaign.baseline.tokens}t · ${state.campaign.baseline.elapsedMs}ms`; panel.append(baseline);
+  }
+  for (const [index, trial] of (state.campaign?.scenario?.trials ?? []).entries()) {
+    const summary = document.createElement("p"); summary.textContent = `Trial ${index + 1} ${trial.expectationPassed ? "PASS" : "FAIL"} · ${trial.terminal}/${trial.stopReason} · ${trial.iterations}i · ${trial.tokens}t · ${trial.elapsedMs}ms`; panel.append(summary);
+  }
   if (state.run.workspace) { const workspace = document.createElement("code"); workspace.textContent = state.run.workspace; panel.append(workspace); }
-  const relevant = state.run.events.filter((event) => !state.selectedNode || event.nodeId === state.selectedNode).slice(-4);
-  for (const event of relevant) { const line = document.createElement("p"); line.className = "evidence-line"; line.textContent = event.text ?? event.command ?? event.type; panel.append(line); }
+  const relevant = state.run.events.filter((event) => !state.selectedNode || event.nodeId === state.selectedNode).slice(-6);
+  for (const event of relevant) {
+    const line = document.createElement("p"); line.className = "evidence-line";
+    line.textContent = event.type.startsWith("proof.") ? `${event.type} · ${event.pass ? "pass" : "fail"} · ${event.injected ? "injected · " : ""}${event.fingerprint?.slice(0, 18) ?? "no fingerprint"}` : event.text ?? event.command ?? event.type;
+    panel.append(line);
+  }
   parent.append(panel);
 };
 
@@ -275,7 +285,7 @@ const pollTestCampaign = async (id) => {
   const response = await fetch(`/api/test-campaigns/${id}`);
   if (!response.ok) return showToast("Test Campaign could not be read.", true);
   state.campaign = await response.json();
-  state.run = state.campaign.scenario ?? { status: state.campaign.status, events: state.campaign.events ?? [] };
+  state.run = state.campaign.scenario?.trials?.at(-1) ?? { status: state.campaign.status, events: state.campaign.events ?? [] };
   renderAll();
   if (state.campaign.status !== "completed") window.setTimeout(() => pollTestCampaign(id), 350);
 };

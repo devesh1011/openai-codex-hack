@@ -1,0 +1,9 @@
+version: 1
+name: "Persistent proof failure"
+proofNodeId: "proof"
+injection: "always-fail"
+expectation:
+  terminal: "safe-stop"
+  stopReason: "repeated-proof-fingerprint"
+  maxIterations: 2
+  maxTokens: 50000

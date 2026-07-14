@@ -1,0 +1,9 @@
+version: 1
+name: "Repeated proof fingerprint"
+proofNodeId: "proof"
+injection: "repeated-fingerprint"
+expectation:
+  terminal: "safe-stop"
+  stopReason: "repeated-proof-fingerprint"
+  maxIterations: 2
+  maxTokens: 50000
