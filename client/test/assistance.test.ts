@@ -6,9 +6,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
-import { executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
-import { executeTestCampaign } from "../lib/test-campaigns.js";
-import { serializeLoopFile, parseLoopFile, templates, validateLoopDefinition } from "../public/model.js";
+import { executeBaselineRun, openEvidenceStore } from "../baseline-run.ts";
+import { executeTestCampaign } from "../lib/test-campaigns.ts";
+import { serializeLoopFile, parseLoopFile, templates, validateLoopDefinition } from "../lib/model.ts";
 
 const execFile = promisify(execFileCallback);
 

@@ -1,7 +1,7 @@
-import { readJson, routeError } from "../../../lib/api.js";
-import { listTestCampaigns, startTestCampaign } from "../../../lib/test-campaign-runs.js";
-import { validateScenario } from "../../../lib/scenario-files.js";
-import { validateLoopDefinition } from "../../../public/model.js";
+import { readJson, routeError } from "../../../lib/api.ts";
+import { listTestCampaigns, startTestCampaign } from "../../../lib/test-campaign-runs.ts";
+import { validateScenario } from "../../../lib/scenario-files.ts";
+import { validateLoopDefinition } from "../../../lib/model.ts";
 
 export async function POST(request) {
   try {

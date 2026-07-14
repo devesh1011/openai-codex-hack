@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { routeError } from "../../../../lib/api.js";
-import { parseScenarioFile } from "../../../../lib/scenario-files.js";
+import { routeError } from "../../../../lib/api.ts";
+import { parseScenarioFile } from "../../../../lib/scenario-files.ts";
 
 export async function GET(_request, { params }) {
   try {

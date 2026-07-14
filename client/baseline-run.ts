@@ -6,14 +6,16 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 
-import { CodexAppServer, createFakeCodexAdapter } from "./codex-app-server.js";
-import { validateLoopDefinition } from "./public/model.js";
+import { CodexAppServer, createFakeCodexAdapter } from "./codex-app-server.ts";
+import { validateLoopDefinition } from "./lib/model.ts";
 
 const execFile = promisify(execFileCallback);
 const defaultEvidenceFile = path.join(homedir(), ".loopcheck", "history.sqlite");
 
 class RunEvidenceStore {
-  constructor(filename) {
+  database: DatabaseSync;
+
+  constructor(filename: string) {
     this.database = new DatabaseSync(filename);
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS runs (
@@ -61,7 +63,7 @@ class RunEvidenceStore {
   readRun(id) {
     const run = this.database.prepare("SELECT * FROM runs WHERE id = ?").get(id);
     if (!run) return null;
-    const events = this.database.prepare("SELECT event_json FROM run_events WHERE run_id = ? ORDER BY sequence").all(id).map(({ event_json }) => JSON.parse(event_json));
+    const events = this.database.prepare("SELECT event_json FROM run_events WHERE run_id = ? ORDER BY sequence").all(id).map(({ event_json }) => JSON.parse(String(event_json)));
     const usage = events.filter((event) => event.type === "run.usage").at(-1) ?? {};
     const interventions = events.filter((event) => event.type === "run.intervention");
     const assisted = interventions.length > 0;
@@ -87,14 +89,14 @@ class RunEvidenceStore {
     const row = this.database.prepare("SELECT * FROM campaigns WHERE id = ?").get(id);
     if (!row) return null;
     return {
-      ...(row.result_json ? JSON.parse(row.result_json) : { id: row.id, status: row.status, passed: row.passed == null ? null : Boolean(row.passed) }),
-      definition: JSON.parse(row.definition_json), scenarioDefinition: JSON.parse(row.scenario_json), startedAt: row.started_at, completedAt: row.completed_at,
+      ...(row.result_json ? JSON.parse(String(row.result_json)) : { id: row.id, status: row.status, passed: row.passed == null ? null : Boolean(row.passed) }),
+      definition: JSON.parse(String(row.definition_json)), scenarioDefinition: JSON.parse(String(row.scenario_json)), startedAt: row.started_at, completedAt: row.completed_at,
     };
   }
 
   listCampaigns() {
     return this.database.prepare("SELECT id, status, passed, scenario_json, started_at, completed_at FROM campaigns ORDER BY started_at DESC").all()
-      .map((row) => ({ id: row.id, status: row.status, passed: row.passed == null ? null : Boolean(row.passed), scenarioName: JSON.parse(row.scenario_json).name, startedAt: row.started_at, completedAt: row.completed_at }));
+      .map((row) => ({ id: row.id, status: row.status, passed: row.passed == null ? null : Boolean(row.passed), scenarioName: JSON.parse(String(row.scenario_json)).name, startedAt: row.started_at, completedAt: row.completed_at }));
   }
 
   close() {
@@ -135,7 +137,7 @@ const runProof = async (command, cwd) => {
     ...((process.env.PATH ?? "").split(path.delimiter)),
     path.dirname(path.dirname(nodePath)),
   ]);
-  return await new Promise((resolve, reject) => {
+  return await new Promise<any>((resolve, reject) => {
     const child = spawn("/usr/bin/sandbox-exec", ["-p", proofProfile(readablePaths, writablePaths), "/bin/sh", "-c", command], { cwd });
     let stdout = "";
     let stderr = "";
@@ -294,7 +296,7 @@ const normalizeJudgment = (value) => {
   return { ...value, fingerprint: fingerprint(JSON.stringify(normalized)) };
 };
 
-export const executeBaselineRun = async (definition, {
+export const executeBaselineRun = async (definition: any, {
   repository,
   worktreeRoot = path.join(tmpdir(), "loopcheck-runs"),
   evidence,
@@ -305,13 +307,13 @@ export const executeBaselineRun = async (definition, {
   judge = runOpenAIJudge,
   requestIntervention,
   onEvent = () => {},
-} = {}) => {
+}: any = {}) => {
   const validation = validateLoopDefinition(definition);
   if (validation.errors.length) throw new Error(validation.errors.join(" "));
   const ownsEvidence = !evidence;
   const store = evidence ?? await openEvidenceStore(defaultEvidenceFile);
   const startedAtMs = Date.now();
-  const run = { id: runId, status: "running", terminal: null, stopReason: null, workspace: null, workspaceDisposed: false, threadId: null, iterations: 0, tokens: 0, elapsedMs: 0, assisted: false, interventions: [], promotable: false, startedAt: new Date().toISOString(), completedAt: null, events: [] };
+  const run: any = { id: runId, status: "running", terminal: null, stopReason: null, workspace: null, workspaceDisposed: false, threadId: null, iterations: 0, tokens: 0, elapsedMs: 0, assisted: false, interventions: [], promotable: false, startedAt: new Date().toISOString(), completedAt: null, events: [] };
   const emit = (type, payload = {}) => {
     const event = { sequence: run.events.length + 1, at: new Date().toISOString(), type, ...payload };
     run.events.push(event);

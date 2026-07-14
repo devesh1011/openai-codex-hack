@@ -1,6 +1,6 @@
-import { blankLoopDefinition, routeConditions, templates, validateLoopDefinition } from "./model.js";
+import { blankLoopDefinition, routeConditions, templates, validateLoopDefinition } from "../lib/model.ts";
 
-const $ = (selector) => document.querySelector(selector);
+const $ = (selector: string): any => document.querySelector(selector);
 const picker = $("#definition-picker");
 const nodeLayer = $("#node-layer");
 const edgeLayer = $("#edge-layer");
@@ -25,7 +25,7 @@ const defaults = {
   approval: { prompt: "Approve semantic completion?" },
   decision: { rules: [] },
 };
-let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [], history: [], mode: "edit", run: null, campaign: null };
+const state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [], history: [], mode: "edit", run: null, campaign: null };
 let toastTimer;
 
 const nodeById = (id) => state.definition.nodes.find((node) => node.id === id);
@@ -62,7 +62,7 @@ const renderMode = () => {
   historyButton.disabled = running || !historyPicker.value;
   $("#new-loop").disabled = running;
   $("#save-loop").disabled = running;
-  document.querySelectorAll("[data-node-type]").forEach((button) => button.disabled = running);
+  document.querySelectorAll<HTMLButtonElement>("[data-node-type]").forEach((button) => button.disabled = running);
 };
 
 const edgePath = (from, to) => {
@@ -81,7 +81,7 @@ const renderEdges = () => {
     const from = nodeById(edge.from); const to = nodeById(edge.to); if (!from || !to) continue;
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", edgePath(from, to)); path.setAttribute("class", "edge"); path.setAttribute("marker-end", "url(#arrow)"); edgeLayer.append(path);
-    const label = document.createElementNS("http://www.w3.org/2000/svg", "text"); label.setAttribute("x", (from.x + to.x + 174) / 2); label.setAttribute("y", (from.y + to.y) / 2 + 31); label.setAttribute("class", "edge-label"); label.textContent = edge.when ?? "always"; edgeLayer.append(label);
+    const label = document.createElementNS("http://www.w3.org/2000/svg", "text"); label.setAttribute("x", String((from.x + to.x + 174) / 2)); label.setAttribute("y", String((from.y + to.y) / 2 + 31)); label.setAttribute("class", "edge-label"); label.textContent = edge.when ?? "always"; edgeLayer.append(label);
   }
 };
 
@@ -140,7 +140,7 @@ const renderStatus = () => {
 const addField = (parent, label, value, onChange, { multiline = false, type = "text" } = {}) => {
   const wrap = document.createElement("div"); wrap.className = "field";
   const caption = document.createElement("label"); caption.textContent = label;
-  const input = document.createElement(multiline ? "textarea" : "input"); if (!multiline) input.type = type; input.value = value ?? ""; input.disabled = state.mode === "run";
+  const input = multiline ? document.createElement("textarea") : document.createElement("input"); if (input instanceof HTMLInputElement) input.type = type; input.value = value ?? ""; input.disabled = state.mode === "run";
   input.addEventListener(multiline ? "input" : "change", () => { onChange(input.value); renderGraph(); renderValidation(); });
   wrap.append(caption, input); parent.append(wrap);
 };
@@ -208,7 +208,7 @@ const appendRunEvidence = (parent) => {
   }
   const review = state.run.events.findLast((event) => event.type === "run.needsReview")?.review;
   if (state.run.status === "needs-review" && ["judge-preview", "approval"].includes(review?.kind)) {
-    const choices = review.kind === "judge-preview" ? [["Run Judge", { kind: "judge-preview" }]] : [["Approve semantic completion", { kind: "approval", accepted: true }], ["Reject", { kind: "approval", accepted: false }]];
+    const choices: Array<[string, any]> = review.kind === "judge-preview" ? [["Run Judge", { kind: "judge-preview" }]] : [["Approve semantic completion", { kind: "approval", accepted: true }], ["Reject", { kind: "approval", accepted: false }]];
     for (const [label, intervention] of choices) {
       const action = document.createElement("button"); action.className = `button${intervention.accepted === false ? "" : " primary"}`; action.textContent = label;
       action.addEventListener("click", async () => {
@@ -385,7 +385,7 @@ campaignButton.addEventListener("click", async () => {
   pollTestCampaign(state.campaign.id);
 });
 
-document.querySelectorAll("[data-node-type]").forEach((button) => button.addEventListener("click", () => {
+document.querySelectorAll<HTMLElement>("[data-node-type]").forEach((button) => button.addEventListener("click", () => {
   if (state.mode === "run") return;
   const type = button.dataset.nodeType;
   const id = `${type}-${crypto.randomUUID().slice(0, 8)}`;

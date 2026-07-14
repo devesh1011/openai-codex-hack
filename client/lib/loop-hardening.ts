@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "../public/model.js";
+import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "./model.ts";
 
 const hardeningSchema = {
   type: "object",

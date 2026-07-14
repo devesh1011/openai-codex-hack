@@ -6,9 +6,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
-import { createFakeCodexAdapter, executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
-import { parseLoopFile, serializeLoopFile, templates } from "../public/model.js";
-import { createLoopcheckServer } from "../server.js";
+import { createFakeCodexAdapter, executeBaselineRun, openEvidenceStore } from "../baseline-run.ts";
+import { parseLoopFile, serializeLoopFile, templates } from "../lib/model.ts";
+import { createLoopcheckServer } from "../server.ts";
 
 const execFile = promisify(execFileCallback);
 
@@ -44,6 +44,8 @@ test("Baseline Run succeeds in an isolated Run Workspace and records evidence", 
   const { root, repository } = await createRepository();
   const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
   const codex = createFakeCodexAdapter({ message: "Authentication fix prepared.", tokens: 42 });
+  // Assigned after teardown registration so failed setup still closes shared resources.
+  // eslint-disable-next-line prefer-const
   let run;
   t.after(async () => {
     if (run?.workspace) await execFile("git", ["worktree", "remove", "--force", run.workspace], { cwd: repository });
@@ -96,6 +98,8 @@ test("a failed Baseline Run reuses its Codex thread then reaches Safe Stop", asy
   const { root, repository } = await createRepository();
   const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
   const codex = createFakeCodexAdapter({ message: "Retrying." });
+  // Assigned after teardown registration so failed setup still closes shared resources.
+  // eslint-disable-next-line prefer-const
   let run;
   t.after(async () => {
     if (run?.workspace) await execFile("git", ["worktree", "remove", "--force", run.workspace], { cwd: repository });

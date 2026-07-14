@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { templates, validateLoopDefinition } from "../public/model.js";
-import { createLoopcheckServer } from "../server.js";
+import { templates, validateLoopDefinition } from "../lib/model.ts";
+import { createLoopcheckServer } from "../server.ts";
 
 test("Loop Author can save and reopen every valid template", async (t) => {
   for (const [name, definition] of Object.entries(templates)) {

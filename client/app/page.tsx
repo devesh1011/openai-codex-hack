@@ -1,6 +1,6 @@
 import Link from "next/link";
-import Script from "next/script";
 import type { PropsWithChildren } from "react";
+import ClientRuntime from "./client-runtime";
 
 const PaletteNode = ({ type, symbol, children }: PropsWithChildren<{ type: string; symbol: string }>) => (
   <button className={`palette-node ${type}`} data-node-type={type}><b>{symbol}</b> {children}</button>
@@ -87,7 +87,7 @@ export default function LoopCanvas() {
         </section>
       </div>
       <div id="toast" className="toast" role="status" aria-live="polite" />
-      <Script src="/app.js" type="module" strategy="afterInteractive" />
+      <ClientRuntime />
     </>
   );
 }

@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.5" },
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test",
-    "check": "node --check server.js && node --check baseline-run.js && node --check codex-app-server.js && node --check public/model.js && node --check public/app.js"
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit"
   },
   "dependencies": {
     "next": "16.2.10",
@@ -18,13 +20,11 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
-    "tailwindcss": "^4",
     "typescript": "^5"
   },
   "ignoreScripts": [

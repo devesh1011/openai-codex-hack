@@ -1,5 +1,5 @@
-import { getTestCampaign, interveneTestCampaign } from "../../../../lib/test-campaign-runs.js";
-import { readJson, routeError } from "../../../../lib/api.js";
+import { getTestCampaign, interveneTestCampaign } from "../../../../lib/test-campaign-runs.ts";
+import { readJson, routeError } from "../../../../lib/api.ts";
 
 export async function GET(_request, { params }) {
   const { id } = await params;

@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { readJson, routeError } from "../../../../lib/api.js";
-import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "../../../../public/model.js";
+import { readJson, routeError } from "../../../../lib/api.ts";
+import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "../../../../lib/model.ts";
 
 const loopDirectory = path.join(process.cwd(), ".loopcheck", "loops");
 

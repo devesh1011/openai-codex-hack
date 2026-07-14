@@ -1,4 +1,4 @@
-import { executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
+import { executeBaselineRun, openEvidenceStore } from "../baseline-run.ts";
 
 const runs = globalThis.__loopcheckBaselineRuns ??= new Map();
 const reviews = globalThis.__loopcheckBaselineReviews ??= new Map();

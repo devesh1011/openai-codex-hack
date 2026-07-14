@@ -1,5 +1,5 @@
-import { getBaselineRun, interveneBaselineRun } from "../../../../lib/baseline-runs.js";
-import { readJson, routeError } from "../../../../lib/api.js";
+import { getBaselineRun, interveneBaselineRun } from "../../../../lib/baseline-runs.ts";
+import { readJson, routeError } from "../../../../lib/api.ts";
 
 export async function GET(_request, { params }) {
   const { id } = await params;

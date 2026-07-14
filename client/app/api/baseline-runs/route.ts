@@ -1,6 +1,6 @@
-import { readJson, routeError } from "../../../lib/api.js";
-import { listBaselineRuns, startBaselineRun } from "../../../lib/baseline-runs.js";
-import { validateLoopDefinition } from "../../../public/model.js";
+import { readJson, routeError } from "../../../lib/api.ts";
+import { listBaselineRuns, startBaselineRun } from "../../../lib/baseline-runs.ts";
+import { validateLoopDefinition } from "../../../lib/model.ts";
 
 export async function POST(request) {
   try {

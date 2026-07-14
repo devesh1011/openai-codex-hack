@@ -1,7 +1,7 @@
 import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 
-import { routeError } from "../../../lib/api.js";
+import { routeError } from "../../../lib/api.ts";
 
 const loopDirectory = path.join(process.cwd(), ".loopcheck", "loops");
 

@@ -1,5 +1,5 @@
-import { readJson, routeError } from "../../../../../lib/api.js";
-import { diagnoseTestCampaign, reviewTestCampaignHardening } from "../../../../../lib/test-campaign-runs.js";
+import { readJson, routeError } from "../../../../../lib/api.ts";
+import { diagnoseTestCampaign, reviewTestCampaignHardening } from "../../../../../lib/test-campaign-runs.ts";
 
 export async function POST(request, { params }) {
   try {

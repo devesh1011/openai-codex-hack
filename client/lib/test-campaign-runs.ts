@@ -1,9 +1,9 @@
 import path from "node:path";
 import { tmpdir } from "node:os";
 
-import { executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
-import { diagnoseFailedTrial, reviewHardeningProposal } from "./loop-hardening.js";
-import { executeTestCampaign } from "./test-campaigns.js";
+import { executeBaselineRun, openEvidenceStore } from "../baseline-run.ts";
+import { diagnoseFailedTrial, reviewHardeningProposal } from "./loop-hardening.ts";
+import { executeTestCampaign } from "./test-campaigns.ts";
 
 const campaigns = globalThis.__loopcheckTestCampaigns ??= new Map();
 const reviews = globalThis.__loopcheckTestCampaignReviews ??= new Map();
@@ -16,13 +16,13 @@ export const interveneTestCampaign = (id, intervention) => {
   return true;
 };
 
-export const getTestCampaign = async (id, { evidence } = {}) => {
+export const getTestCampaign = async (id, { evidence }: any = {}) => {
   if (campaigns.has(id)) return campaigns.get(id);
   const store = evidence ?? await openEvidenceStore();
   try { return store.readCampaign(id); } finally { if (!evidence) store.close(); }
 };
 
-export const listTestCampaigns = async ({ evidence } = {}) => {
+export const listTestCampaigns = async ({ evidence }: any = {}) => {
   const store = evidence ?? await openEvidenceStore();
   try { return store.listCampaigns(); } finally { if (!evidence) store.close(); }
 };
@@ -32,7 +32,7 @@ export const startTestCampaign = async (definition, scenario, {
   repository = process.cwd(),
   worktreeRoot = path.join(tmpdir(), "loopcheck-runs"),
   run,
-} = {}) => {
+}: any = {}) => {
   const store = evidence ?? await openEvidenceStore();
   const id = crypto.randomUUID();
   const live = { id, status: "running", phase: "baseline", events: [], definition, scenarioDefinition: scenario, startedAt: new Date().toISOString() };
@@ -64,7 +64,7 @@ export const startTestCampaign = async (definition, scenario, {
   return id;
 };
 
-export const rerunTestCampaign = async (id, options = {}) => {
+export const rerunTestCampaign = async (id, options: any = {}) => {
   const store = options.evidence ?? await openEvidenceStore();
   const source = store.readCampaign(id);
   if (!options.evidence) store.close();
@@ -72,7 +72,7 @@ export const rerunTestCampaign = async (id, options = {}) => {
   return startTestCampaign(source.hardening?.status === "accepted" ? source.hardenedDefinition : source.definition, source.scenarioDefinition, options);
 };
 
-export const diagnoseTestCampaign = async (id, trialIndex, options = {}) => {
+export const diagnoseTestCampaign = async (id, trialIndex, options: any = {}) => {
   const store = options.evidence ?? await openEvidenceStore();
   try {
     const campaign = await getTestCampaign(id, { evidence: store });
@@ -84,7 +84,7 @@ export const diagnoseTestCampaign = async (id, trialIndex, options = {}) => {
   } finally { if (!options.evidence) store.close(); }
 };
 
-export const reviewTestCampaignHardening = async (id, action, options = {}) => {
+export const reviewTestCampaignHardening = async (id, action, options: any = {}) => {
   const store = options.evidence ?? await openEvidenceStore();
   try {
     const campaign = await getTestCampaign(id, { evidence: store });

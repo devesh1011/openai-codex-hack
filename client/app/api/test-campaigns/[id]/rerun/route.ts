@@ -1,4 +1,4 @@
-import { rerunTestCampaign } from "../../../../../lib/test-campaign-runs.js";
+import { rerunTestCampaign } from "../../../../../lib/test-campaign-runs.ts";
 
 export async function POST(_request, { params }) {
   const { id } = await params;

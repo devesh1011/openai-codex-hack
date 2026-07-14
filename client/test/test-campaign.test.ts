@@ -6,13 +6,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
-import { executeBaselineRun, openEvidenceStore } from "../baseline-run.js";
-import { createFakeCodexAdapter } from "../codex-app-server.js";
-import { executeTestCampaign } from "../lib/test-campaigns.js";
-import { diagnoseTestCampaign, rerunTestCampaign, reviewTestCampaignHardening, startTestCampaign } from "../lib/test-campaign-runs.js";
-import { diagnoseFailedTrial, reviewHardeningProposal } from "../lib/loop-hardening.js";
-import { parseLoopFile, serializeLoopFile, templates, validateLoopDefinition } from "../public/model.js";
-import { parseScenarioFile, serializeScenarioFile } from "../lib/scenario-files.js";
+import { executeBaselineRun, openEvidenceStore } from "../baseline-run.ts";
+import { createFakeCodexAdapter } from "../codex-app-server.ts";
+import { executeTestCampaign } from "../lib/test-campaigns.ts";
+import { diagnoseTestCampaign, rerunTestCampaign, reviewTestCampaignHardening, startTestCampaign } from "../lib/test-campaign-runs.ts";
+import { diagnoseFailedTrial, reviewHardeningProposal } from "../lib/loop-hardening.ts";
+import { parseLoopFile, serializeLoopFile, templates, validateLoopDefinition } from "../lib/model.ts";
+import { parseScenarioFile, serializeScenarioFile } from "../lib/scenario-files.ts";
 
 const execFile = promisify(execFileCallback);
 const waitForCampaign = async (evidence, id) => {

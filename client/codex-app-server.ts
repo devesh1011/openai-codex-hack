@@ -1,6 +1,16 @@
 import { spawn } from "node:child_process";
 
 export class CodexAppServer {
+  nextId: number;
+  pending: Map<number, any>;
+  waiters: any[];
+  listeners: Set<(message: any) => void>;
+  turnOutcomes: Map<string, (outcome: any) => void>;
+  buffer: string;
+  workspace = "";
+  child: ReturnType<typeof spawn> | undefined;
+  activeTurn: any = null;
+
   constructor() {
     this.nextId = 1;
     this.pending = new Map();
@@ -39,7 +49,7 @@ export class CodexAppServer {
   }
 
   waitForTurnOutcome(threadId) {
-    return new Promise((resolve) => this.turnOutcomes.set(threadId, resolve));
+    return new Promise<any>((resolve) => this.turnOutcomes.set(threadId, resolve));
   }
 
   turnResult(threadId, result, outcome) {
@@ -82,15 +92,15 @@ export class CodexAppServer {
     this.child?.kill();
   }
 
-  request(method, params) {
+  request(method, params): Promise<any> {
     const id = this.nextId++;
-    const promise = new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    const promise = new Promise<any>((resolve, reject) => this.pending.set(id, { resolve, reject }));
     this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     return promise;
   }
 
   waitFor(method, matches) {
-    return new Promise((resolve) => this.waiters.push({ method, matches, resolve }));
+    return new Promise<any>((resolve) => this.waiters.push({ method, matches, resolve }));
   }
 
   consume(chunk) {
@@ -135,7 +145,7 @@ export class CodexAppServer {
   }
 }
 
-export const createFakeCodexAdapter = ({ message = "Work completed.", tokens = 0 } = {}) => {
+export const createFakeCodexAdapter = ({ message = "Work completed.", tokens = 0 } = {}): any => {
   let number = 0;
   return {
     threadIds: [],

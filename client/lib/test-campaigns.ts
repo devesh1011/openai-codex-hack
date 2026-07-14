@@ -1,5 +1,5 @@
-import { executeBaselineRun } from "../baseline-run.js";
-import { validateScenario } from "./scenario-files.js";
+import { executeBaselineRun } from "../baseline-run.ts";
+import { validateScenario } from "./scenario-files.ts";
 
 const satisfies = (run, expectation) => !run.assisted
   && run.terminal === expectation.terminal
@@ -7,7 +7,7 @@ const satisfies = (run, expectation) => !run.assisted
   && run.iterations <= expectation.maxIterations
   && run.tokens <= expectation.maxTokens;
 
-export const executeTestCampaign = async (definition, scenario, { run = executeBaselineRun, campaignId = crypto.randomUUID() } = {}) => {
+export const executeTestCampaign = async (definition, scenario, { run = executeBaselineRun, campaignId = crypto.randomUUID() }: any = {}) => {
   const validation = validateScenario(scenario);
   if (validation.errors.length) throw new Error(validation.errors.join(" "));
   if (!definition.nodes.some((node) => node.id === scenario.proofNodeId && node.type === "proof")) throw new Error(`Proof Step '${scenario.proofNodeId}' does not exist.`);

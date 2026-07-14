@@ -3,13 +3,13 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { executeBaselineRun } from "./baseline-run.js";
-import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "./public/model.js";
+import { executeBaselineRun } from "./baseline-run.ts";
+import { parseLoopFile, serializeLoopFile, validateLoopDefinition } from "./lib/model.ts";
 
 const rootDirectory = path.dirname(fileURLToPath(import.meta.url));
 const publicDirectory = path.join(rootDirectory, "public");
 const defaultLoopDirectory = path.join(rootDirectory, ".loopcheck", "loops");
-const contentTypes = { ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
+const contentTypes = { ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".ts": "text/javascript; charset=utf-8" };
 
 const send = (response, status, body, type = "application/json; charset=utf-8") => {
   response.writeHead(status, { "content-type": type });

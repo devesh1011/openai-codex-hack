@@ -156,7 +156,7 @@ export const parseLoopFile = (source) => {
 };
 
 const neighborsFor = (definition) => {
-  const neighbors = new Map(definition.nodes.map(({ id }) => [id, []]));
+  const neighbors = new Map<string, string[]>(definition.nodes.map(({ id }) => [id, []]));
   for (const edge of definition.edges) {
     if (neighbors.has(edge.from) && neighbors.has(edge.to)) neighbors.get(edge.from).push(edge.to);
   }
