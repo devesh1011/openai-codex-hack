@@ -11,6 +11,8 @@ const status = $("#connection-status");
 const toast = $("#toast");
 const modePill = $("#mode-pill");
 const runButton = $("#run-baseline");
+const scenarioPicker = $("#scenario-picker");
+const campaignButton = $("#run-campaign");
 
 const labels = {
   start: "Start", agent: "Agent Step", proof: "Proof Step", judge: "Judge Step", approval: "Approval Step", decision: "Decision Step", success: "Success", "safe-stop": "Safe Stop", "run-error": "Run Error",
@@ -22,7 +24,7 @@ const defaults = {
   approval: { prompt: "Approve semantic completion?" },
   decision: { rules: [] },
 };
-let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [], mode: "edit", run: null };
+let state = { definition: structuredClone(templates["fix-until-tests-pass"]), selectedNode: null, connectFrom: null, saved: [], mode: "edit", run: null, campaign: null };
 let toastTimer;
 
 const nodeById = (id) => state.definition.nodes.find((node) => node.id === id);
@@ -48,10 +50,13 @@ const renderMode = () => {
   const running = state.mode === "run";
   modePill.innerHTML = `<span class="signal"></span> ${running ? "RUN MODE" : "EDIT MODE"}`;
   modePill.classList.toggle("running", running);
-  runButton.disabled = running && state.run?.status !== "completed";
-  runButton.textContent = running ? (state.run?.status === "completed" ? "Return to edit" : "Baseline running") : "Run Baseline ↗";
+  runButton.disabled = running && (Boolean(state.campaign) || state.run?.status !== "completed");
+  runButton.textContent = running ? (state.campaign ? "Run Baseline" : (state.run?.status === "completed" ? "Return to edit" : "Baseline running")) : "Run Baseline ↗";
+  campaignButton.disabled = running && state.campaign?.status !== "completed";
+  campaignButton.textContent = running ? (state.campaign?.status === "completed" ? "Return to edit" : "Campaign running") : "Run Campaign ↗";
   document.body.classList.toggle("is-running", running);
   picker.disabled = running;
+  scenarioPicker.disabled = running;
   $("#new-loop").disabled = running;
   $("#save-loop").disabled = running;
   document.querySelectorAll("[data-node-type]").forEach((button) => button.disabled = running);
@@ -119,7 +124,8 @@ const renderGraph = () => {
 
 const renderStatus = () => {
   if (state.mode === "run") {
-    status.textContent = state.run?.terminal ? `${state.run.terminal.toUpperCase()} · ${state.run.stopReason}` : `Baseline Run · ${state.run?.events.length ?? 0} evidence events`;
+    if (state.campaign?.status === "completed") status.textContent = `CAMPAIGN ${state.campaign.passed ? "PASS" : "FAIL"} · ${state.run?.stopReason ?? state.campaign.error ?? "expectation not met"}`;
+    else status.textContent = state.run?.terminal ? `${state.run.terminal.toUpperCase()} · ${state.run.stopReason}` : `${state.campaign ? "Test Campaign" : "Baseline Run"} · ${state.run?.events.length ?? 0} evidence events`;
     status.classList.add("armed");
     return;
   }
@@ -146,9 +152,10 @@ const removeNode = (id) => {
 const appendRunEvidence = (parent) => {
   if (state.mode !== "run" || !state.run) return;
   const panel = document.createElement("section"); panel.className = "run-evidence";
-  const kicker = document.createElement("span"); kicker.className = "section-kicker"; kicker.textContent = "BASELINE RUN";
+  const kicker = document.createElement("span"); kicker.className = "section-kicker"; kicker.textContent = state.campaign ? "TEST CAMPAIGN" : "BASELINE RUN";
   const outcome = document.createElement("strong"); outcome.textContent = state.run.terminal ? `${state.run.terminal.toUpperCase()} / ${state.run.stopReason}` : state.run.status.toUpperCase();
-  const meta = document.createElement("p"); meta.textContent = `${state.run.events.length} events · ${state.run.threadId ?? "starting Codex"}`;
+  const result = state.campaign?.status === "completed" ? `${state.campaign.passed ? "PASS" : "FAIL"} · ` : "";
+  const meta = document.createElement("p"); meta.textContent = `${result}${state.run.iterations ?? 0} iterations · ${state.run.tokens ?? 0} tokens · ${state.run.elapsedMs ?? 0}ms`;
   panel.append(kicker, outcome, meta);
   if (state.run.workspace) { const workspace = document.createElement("code"); workspace.textContent = state.run.workspace; panel.append(workspace); }
   const relevant = state.run.events.filter((event) => !state.selectedNode || event.nodeId === state.selectedNode).slice(-4);
@@ -218,6 +225,12 @@ const refreshPicker = async () => {
   picker.append(templatesGroup, savedGroup);
 };
 
+const refreshScenarios = async () => {
+  let scenarios = [];
+  try { scenarios = await fetch("/api/scenarios").then((response) => response.ok ? response.json() : []); } catch { scenarios = []; }
+  scenarioPicker.replaceChildren(...scenarios.map((name) => new Option(name.replaceAll("-", " "), name)));
+};
+
 picker.addEventListener("change", async () => {
   if (state.mode === "run") return;
   const [kind, name] = picker.value.split(":");
@@ -252,9 +265,38 @@ runButton.addEventListener("click", async () => {
   const response = await fetch("/api/baseline-runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ definition: state.definition }) });
   if (!response.ok) return showToast("Baseline Run could not start.", true);
   state.mode = "run";
+  state.campaign = null;
   state.run = { ...(await response.json()), status: "starting", events: [] };
   renderAll();
   pollBaselineRun(state.run.id);
+});
+
+const pollTestCampaign = async (id) => {
+  const response = await fetch(`/api/test-campaigns/${id}`);
+  if (!response.ok) return showToast("Test Campaign could not be read.", true);
+  state.campaign = await response.json();
+  state.run = state.campaign.scenario ?? { status: state.campaign.status, events: state.campaign.events ?? [] };
+  renderAll();
+  if (state.campaign.status !== "completed") window.setTimeout(() => pollTestCampaign(id), 350);
+};
+
+campaignButton.addEventListener("click", async () => {
+  if (state.mode === "run") {
+    if (state.campaign?.status === "completed") { state.mode = "edit"; state.campaign = null; renderAll(); }
+    return;
+  }
+  if (renderValidation().errors.length) return showToast("Resolve structural errors before running.", true);
+  if (!scenarioPicker.value) return showToast("No Test Scenario is available.", true);
+  const scenarioResponse = await fetch(`/api/scenarios/${scenarioPicker.value}`);
+  if (!scenarioResponse.ok) return showToast("Test Scenario could not be read.", true);
+  const scenario = await scenarioResponse.json();
+  const response = await fetch("/api/test-campaigns", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ definition: state.definition, scenario }) });
+  if (!response.ok) return showToast("Test Campaign could not start.", true);
+  state.mode = "run";
+  state.campaign = { ...(await response.json()), status: "running", events: [] };
+  state.run = { status: "running", events: [] };
+  renderAll();
+  pollTestCampaign(state.campaign.id);
 });
 
 document.querySelectorAll("[data-node-type]").forEach((button) => button.addEventListener("click", () => {
@@ -273,5 +315,6 @@ document.addEventListener("keydown", (event) => {
   removeNode(current.id);
 });
 await refreshPicker();
+await refreshScenarios();
 picker.value = "template:fix-until-tests-pass";
 renderAll();
