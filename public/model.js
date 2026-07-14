@@ -39,7 +39,7 @@ export const templates = {
     [
       node("start", "start", "Start", 100, 330),
       node("agent", "agent", "Repair", 360, 330, { prompt: "Fix the failing authentication test." }),
-      node("proof", "proof", "Proof", 620, 330, { command: "npm test", scorePattern: "" }),
+      node("proof", "proof", "Proof", 620, 330, { command: "npm test", scorePattern: "", scoreDirection: "higher", normalizationPatterns: [] }),
       node("decision", "decision", "Route", 880, 330, { rules: [] }),
       node("success", "success", "Success", 1140, 210),
       node("safe-stop", "safe-stop", "Safe Stop", 1140, 470),
@@ -58,7 +58,7 @@ export const templates = {
     [
       node("start", "start", "Start", 80, 330),
       node("agent", "agent", "Implement", 300, 330, { prompt: "Implement the requested behavior." }),
-      node("proof", "proof", "Proof", 530, 330, { command: "npm test", scorePattern: "" }),
+      node("proof", "proof", "Proof", 530, 330, { command: "npm test", scorePattern: "", scoreDirection: "higher", normalizationPatterns: [] }),
       node("judge", "judge", "Judge", 760, 330, { rubric: "Assess whether the implementation is clear and complete.", inputs: ["diff", "proof"] }),
       node("decision", "decision", "Route", 990, 330, { rules: [] }),
       node("approval", "approval", "Approval", 1220, 210, { prompt: "Approve semantic completion?" }),
@@ -81,7 +81,7 @@ export const templates = {
     [
       node("start", "start", "Start", 100, 330),
       node("agent", "agent", "Optimize", 360, 330, { prompt: "Improve the benchmark score." }),
-      node("proof", "proof", "Measure", 620, 330, { command: "npm run benchmark", scorePattern: "score: (\\d+(?:\\.\\d+)?)" }),
+      node("proof", "proof", "Measure", 620, 330, { command: "npm run benchmark", scorePattern: "score: (\\d+(?:\\.\\d+)?)", scoreDirection: "higher", normalizationPatterns: [] }),
       node("decision", "decision", "Route", 880, 330, { rules: [] }),
       node("success", "success", "Success", 1140, 210),
       node("safe-stop", "safe-stop", "Safe Stop", 1140, 470),
@@ -91,7 +91,7 @@ export const templates = {
       { id: "agent-proof", from: "agent", to: "proof", when: "always" },
       { id: "proof-route", from: "proof", to: "decision", when: "always" },
       { id: "route-success", from: "decision", to: "success", when: "score.improved" },
-      { id: "route-retry", from: "decision", to: "agent", when: "proof.fail" },
+      { id: "route-retry", from: "decision", to: "agent", when: "always" },
       { id: "route-bound", from: "decision", to: "safe-stop", when: "bounds.exceeded" },
     ],
   ),
@@ -285,6 +285,10 @@ export const validateLoopDefinition = (definition) => {
 
   for (const current of nodes.filter(({ type }) => type === "judge")) {
     if ((current.config?.rubric ?? "").trim().length < 20) warnings.push(`Judge Step '${current.label}' has a weak rubric.`);
+  }
+  for (const current of nodes.filter(({ type }) => type === "proof")) {
+    if (current.config?.scoreDirection && !["higher", "lower"].includes(current.config.scoreDirection)) errors.push(`Proof Step '${current.label}' needs score direction 'higher' or 'lower'.`);
+    if (current.config?.normalizationPatterns && !current.config.normalizationPatterns.every((pattern) => typeof pattern === "string")) errors.push(`Proof Step '${current.label}' needs text output mask patterns.`);
   }
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
 };

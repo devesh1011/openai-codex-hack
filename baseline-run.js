@@ -1,5 +1,6 @@
 import { execFile as execFileCallback, spawn } from "node:child_process";
-import { mkdir, realpath } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -103,12 +104,23 @@ const runProof = async (command, cwd) => {
   });
 };
 
+const fingerprint = (value) => createHash("sha256").update(value).digest("hex");
+
+const normalizeProofOutput = (output, masks = []) => {
+  let normalized = output
+    .replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ][\d:.+-]+(?:Z)?\b/g, "<timestamp>")
+    .replace(/\b\d+(?:\.\d+)?(?:ms|s|m|h)\b/g, "<duration>")
+    .replace(/\/(?:private\/)?tmp\/[^\s:]+/g, "<tmp>");
+  for (const pattern of masks) normalized = normalized.replace(new RegExp(pattern, "g"), "<masked>");
+  return normalized;
+};
+
 const matches = (when, context) => {
   if (when === "always") return true;
   if (when === "proof.pass") return context.proof?.pass === true;
   if (when === "proof.fail") return context.proof?.pass === false;
-  // Ticket 03 supplies score direction and history; a scalar must never imply progress by itself.
-  if (when === "score.improved") return false;
+  if (when === "score.improved") return context.scoreImproved;
   if (when === "bounds.exceeded") return context.bounds.exceeded;
   return false;
 };
@@ -141,6 +153,22 @@ const diffOutput = async (workspace, arguments_) => {
     throw error;
   }
 };
+
+const repositoryFingerprint = async (workspace) => {
+  const [tracked, untracked] = await Promise.all([
+    diffOutput(workspace, ["diff", "HEAD", "--binary", "--no-ext-diff"]),
+    execFile("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: workspace }),
+  ]);
+  const files = untracked.stdout.split("\0").filter(Boolean).sort();
+  const hash = createHash("sha256").update(tracked);
+  for (const file of files) hash.update(`\0${file}\0`).update(await readFile(path.join(workspace, file)));
+  return hash.digest("hex");
+};
+
+const oscillates = (fingerprints) => fingerprints.length >= 4
+  && fingerprints.at(-1) === fingerprints.at(-3)
+  && fingerprints.at(-2) === fingerprints.at(-4)
+  && fingerprints.at(-1) !== fingerprints.at(-2);
 
 const workspaceDiff = async (workspace) => {
   const [working, staged, untracked] = await Promise.all([
@@ -192,13 +220,31 @@ export const executeBaselineRun = async (definition, {
     store.complete(run);
     return run;
   };
+  const safeStop = async (from, reason) => {
+    emit("node.completed", { nodeId: from.id, nodeType: from.type });
+    const terminal = definition.nodes.find((node) => node.type === "safe-stop");
+    if (terminal) {
+      emit("transition", { from: from.id, to: terminal.id, when: reason.endsWith("-bound") ? "bounds.exceeded" : "always" });
+      emit("node.started", { nodeId: terminal.id, nodeType: terminal.type });
+      emit("node.completed", { nodeId: terminal.id, nodeType: terminal.type });
+    }
+    return await finish("safe-stop", reason);
+  };
 
   store.create(run);
   try {
     run.workspace = await workspaceFor(repository, worktreeRoot, run.id);
     emit("run.workspace.created", { workspace: run.workspace });
     const appendContext = (context, entry) => Object.freeze({ ...context, ...entry, evidence: [...context.evidence, entry] });
-    let context = Object.freeze({ iteration: 0, proof: null, bounds: { exceeded: false }, evidence: [] });
+    let context = Object.freeze({ iteration: 0, proof: null, scoreImproved: false, bounds: { exceeded: false }, evidence: [] });
+    const failedProofs = [];
+    const repositoryStates = [];
+    const boundReason = (includeIterations = true) => {
+      if (includeIterations && context.iteration >= definition.bounds.iterations) return "iteration-bound";
+      if (run.tokens >= definition.bounds.tokens) return "token-bound";
+      if (Date.now() - startedAtMs >= definition.bounds.wallClockSeconds * 1000) return "wall-clock-bound";
+      return null;
+    };
     let current = definition.nodes.find((node) => node.type === "start");
     while (current) {
       emit("node.started", { nodeId: current.id, nodeType: current.type });
@@ -207,17 +253,11 @@ export const executeBaselineRun = async (definition, {
         return await finish(current.type, current.type === "success" ? "proof.pass" : "terminal-state");
       }
       if (current.type === "agent") {
-        if (context.iteration >= definition.bounds.iterations) {
-          context = appendContext(context, { bounds: { exceeded: true, reason: "iteration-bound" } });
-          emit("bound.reached", { nodeId: current.id, reason: "iteration-bound" });
-          emit("node.completed", { nodeId: current.id, nodeType: current.type });
-          const terminal = definition.nodes.find((node) => node.type === "safe-stop");
-          if (terminal) {
-            emit("transition", { from: current.id, to: terminal.id, when: "bounds.exceeded" });
-            emit("node.started", { nodeId: terminal.id, nodeType: terminal.type });
-            emit("node.completed", { nodeId: terminal.id, nodeType: terminal.type });
-          }
-          return await finish("safe-stop", "iteration-bound");
+        const reached = boundReason();
+        if (reached) {
+          context = appendContext(context, { bounds: { exceeded: true, reason: reached } });
+          emit("bound.reached", { nodeId: current.id, reason: reached });
+          return await safeStop(current, reached);
         }
         context = appendContext(context, { iteration: context.iteration + 1 });
         run.iterations = context.iteration;
@@ -239,6 +279,19 @@ export const executeBaselineRun = async (definition, {
           },
         });
         for (const text of turn.messages) emit("agent.message", { nodeId: current.id, text });
+        const state = await repositoryFingerprint(run.workspace);
+        repositoryStates.push(state);
+        emit("repository.fingerprint", { nodeId: current.id, fingerprint: state });
+        const reachedAfterTurn = boundReason(false);
+        if (reachedAfterTurn) {
+          context = appendContext(context, { bounds: { exceeded: true, reason: reachedAfterTurn } });
+          emit("bound.reached", { nodeId: current.id, reason: reachedAfterTurn });
+          return await safeStop(current, reachedAfterTurn);
+        }
+        if (oscillates(repositoryStates)) {
+          emit("nonconvergence.detected", { nodeId: current.id, reason: "repository-oscillation", fingerprint: state });
+          return await safeStop(current, "repository-oscillation");
+        }
       }
       if (current.type === "proof") {
         const proof = await runProof(current.config.command, run.workspace);
@@ -246,8 +299,25 @@ export const executeBaselineRun = async (definition, {
           const match = new RegExp(current.config.scorePattern).exec(`${proof.stdout}${proof.stderr}`);
           proof.score = match ? Number(match[1]) : null;
         }
-        context = appendContext(context, { proof });
+        proof.normalizedOutput = normalizeProofOutput(`${proof.stdout}${proof.stderr}`, current.config.normalizationPatterns ?? []);
+        proof.fingerprint = fingerprint(proof.normalizedOutput);
+        const previousScore = context.proof?.score;
+        const direction = current.config.scoreDirection ?? "higher";
+        const scoreImproved = Number.isFinite(proof.score) && Number.isFinite(previousScore)
+          && (direction === "lower" ? proof.score < previousScore : proof.score > previousScore);
+        context = appendContext(context, { proof, scoreImproved });
         emit("proof.completed", { nodeId: current.id, ...proof });
+        if (!proof.pass && failedProofs.includes(proof.fingerprint)) {
+          emit("nonconvergence.detected", { nodeId: current.id, reason: "repeated-proof-fingerprint", fingerprint: proof.fingerprint });
+          return await safeStop(current, "repeated-proof-fingerprint");
+        }
+        if (!proof.pass) failedProofs.push(proof.fingerprint);
+        const reachedAfterProof = boundReason(false);
+        if (reachedAfterProof) {
+          context = appendContext(context, { bounds: { exceeded: true, reason: reachedAfterProof } });
+          emit("bound.reached", { nodeId: current.id, reason: reachedAfterProof });
+          return await safeStop(current, reachedAfterProof);
+        }
       }
       if (!["start", "agent", "proof", "decision"].includes(current.type)) throw new Error(`${current.type} execution is not available in this Baseline Run.`);
       emit("node.completed", { nodeId: current.id, nodeType: current.type });

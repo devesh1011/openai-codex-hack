@@ -17,7 +17,7 @@ const labels = {
 };
 const defaults = {
   agent: { prompt: "Describe the work Codex should attempt." },
-  proof: { command: "npm test", scorePattern: "" },
+  proof: { command: "npm test", scorePattern: "", scoreDirection: "higher", normalizationPatterns: [] },
   judge: { rubric: "Describe the semantic quality to assess.", inputs: ["diff", "proof"] },
   approval: { prompt: "Approve semantic completion?" },
   decision: { rules: [] },
@@ -182,7 +182,12 @@ const renderInspector = () => {
   const nodeFields = document.createElement("div"); nodeFields.className = "field-group";
   addField(nodeFields, "Label", current.label, (value) => { current.label = value || labels[current.type]; });
   if (current.type === "agent") addField(nodeFields, "Prompt", current.config.prompt, (value) => { current.config.prompt = value; }, { multiline: true });
-  if (current.type === "proof") { addField(nodeFields, "Command", current.config.command, (value) => { current.config.command = value; }, { multiline: true }); addField(nodeFields, "Score extraction pattern", current.config.scorePattern, (value) => { current.config.scorePattern = value; }); }
+  if (current.type === "proof") {
+    addField(nodeFields, "Command", current.config.command, (value) => { current.config.command = value; }, { multiline: true });
+    addField(nodeFields, "Score extraction pattern", current.config.scorePattern, (value) => { current.config.scorePattern = value; });
+    addField(nodeFields, "Score direction", current.config.scoreDirection ?? "higher", (value) => { current.config.scoreDirection = value; });
+    addField(nodeFields, "Output mask patterns", (current.config.normalizationPatterns ?? []).join(", "), (value) => { current.config.normalizationPatterns = value.split(",").map((item) => item.trim()).filter(Boolean); });
+  }
   if (current.type === "judge") { addField(nodeFields, "Rubric", current.config.rubric, (value) => { current.config.rubric = value; }, { multiline: true }); addField(nodeFields, "Allowed inputs", (current.config.inputs ?? []).join(", "), (value) => { current.config.inputs = value.split(",").map((item) => item.trim()).filter(Boolean); }); }
   if (current.type === "approval") addField(nodeFields, "Approval prompt", current.config.prompt, (value) => { current.config.prompt = value; }, { multiline: true });
   if (current.type === "decision") addField(nodeFields, "Structured rules (JSON)", JSON.stringify(current.config.rules ?? [], null, 2), (value) => { try { current.config.rules = JSON.parse(value); } catch { showToast("Decision rules must be valid JSON.", true); } }, { multiline: true });

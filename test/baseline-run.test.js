@@ -31,6 +31,13 @@ const definitionWithProof = (command, iterations = 2, scorePattern = "") => {
   return parseLoopFile(serializeLoopFile(definition));
 };
 
+const optimizeDefinition = (command) => {
+  const definition = structuredClone(templates["optimize-until-score"]);
+  definition.bounds.iterations = 4;
+  definition.nodes.find((node) => node.type === "proof").config.command = command;
+  return parseLoopFile(serializeLoopFile(definition));
+};
+
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 test("Baseline Run succeeds in an isolated Run Workspace and records evidence", async (t) => {
@@ -78,7 +85,7 @@ test("a failed Baseline Run reuses its Codex thread then reaches Safe Stop", asy
     await rm(root, { recursive: true, force: true });
   });
 
-  run = await executeBaselineRun(definitionWithProof('node -e "process.exit(1)"'), {
+  run = await executeBaselineRun(definitionWithProof('node -e "console.error(\'failed 2026-07-14T08:00:00Z in 12ms at /tmp/proof\');process.exit(1)"'), {
     repository,
     worktreeRoot: path.join(root, "runs"),
     evidence,
@@ -87,13 +94,16 @@ test("a failed Baseline Run reuses its Codex thread then reaches Safe Stop", asy
   });
 
   assert.equal(run.terminal, "safe-stop");
-  assert.equal(run.stopReason, "iteration-bound");
+  assert.equal(run.stopReason, "repeated-proof-fingerprint");
   assert.equal(codex.threadIds.length, 1);
   assert.equal(codex.turns.length, 2);
   assert.equal(codex.turns[0].threadId, codex.turns[1].threadId);
   assert.match(codex.turns[1].prompt, /Latest Effective Proof Result/);
   assert.match(codex.turns[1].prompt, /"pass":false/);
-  assert.equal(evidence.readRun(run.id).events.filter((event) => event.type === "proof.completed").length, 2);
+  const proofs = evidence.readRun(run.id).events.filter((event) => event.type === "proof.completed");
+  assert.equal(proofs.length, 2);
+  assert.match(proofs[0].stderr, /2026-07-14/);
+  assert.match(proofs[0].normalizedOutput, /<timestamp>.*<duration>.*<tmp>/);
   assert.ok(evidence.readRun(run.id).events.some((event) => event.type === "node.completed" && event.nodeType === "safe-stop"));
 });
 
@@ -112,6 +122,49 @@ test("a Proof Step stores an optional scalar score alongside passing proof", asy
 
   assert.equal(run.terminal, "success");
   assert.equal(evidence.readRun(run.id).events.find((event) => event.type === "proof.completed").score, 42);
+});
+
+test("an improved score routes to Success after the first measurement", async (t) => {
+  const { root, repository } = await createRepository();
+  const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
+  t.after(async () => { evidence.close(); await rm(root, { recursive: true, force: true }); });
+  const command = 'node -e "const fs=require(\'node:fs\');const n=Number(fs.existsSync(\'.score\')?fs.readFileSync(\'.score\'):0)+10;fs.writeFileSync(\'.score\', String(n));console.log(\'score: \'+n)"';
+
+  const run = await executeBaselineRun(optimizeDefinition(command), {
+    repository, worktreeRoot: path.join(root, "runs"), evidence, codex: createFakeCodexAdapter(),
+  });
+
+  assert.equal(run.terminal, "success");
+  assert.equal(run.iterations, 2);
+});
+
+test("token and repository-oscillation detectors stop safely", async (t) => {
+  const { root, repository } = await createRepository();
+  const evidence = await openEvidenceStore(path.join(root, "history.sqlite"));
+  t.after(async () => { evidence.close(); await rm(root, { recursive: true, force: true }); });
+  const tokenDefinition = definitionWithProof('node -e "process.exit(0)"');
+  tokenDefinition.bounds.tokens = 1;
+  const tokenRun = await executeBaselineRun(tokenDefinition, {
+    repository, worktreeRoot: path.join(root, "token-runs"), evidence, codex: createFakeCodexAdapter({ tokens: 2 }),
+  });
+  assert.equal(tokenRun.stopReason, "token-bound");
+  const wallDefinition = definitionWithProof('node -e "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)"');
+  wallDefinition.bounds.wallClockSeconds = .001;
+  const wallRun = await executeBaselineRun(wallDefinition, {
+    repository, worktreeRoot: path.join(root, "wall-runs"), evidence, codex: createFakeCodexAdapter(),
+  });
+  assert.equal(wallRun.stopReason, "wall-clock-bound");
+
+  let workspace; let turn = 0;
+  const codex = {
+    async start({ cwd }) { workspace = cwd; return "oscillation-thread"; },
+    async turn() { await writeFile(path.join(workspace, "README.md"), turn++ % 2 ? "B\n" : "A\n"); return { messages: [] }; },
+    close() {},
+  };
+  const oscillating = await executeBaselineRun(definitionWithProof('node -e "console.error(process.hrtime.bigint().toString());process.exit(1)"', 5), {
+    repository, worktreeRoot: path.join(root, "oscillation-runs"), evidence, codex,
+  });
+  assert.equal(oscillating.stopReason, "repository-oscillation");
 });
 
 test("a Proof Step cannot modify the active checkout", { skip: process.platform !== "darwin" }, async (t) => {
